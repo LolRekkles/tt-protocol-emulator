@@ -130,7 +130,8 @@ That shapes everything below:
 
 The RP2350 on the demo board talks to the chip over a byte-oriented **SPI target**
 (mode 0, MSB first). SCK is asynchronous to `clk` and is synchronised, so host
-SCK must stay ≤ `clk`/4. The owner writes this block. Writing an SPI *target*
+SCK must stay ≤ `clk`/8 (6.25 MHz at 50 MHz). The synchroniser and edge detector
+delay MISO by about 3 clocks, and that must fit in half an SCK period. The owner writes this block. Writing an SPI *target*
 is itself SPI practice, from the receiving side.
 
 Functions it must provide (exact command framing is left to the builder and must
