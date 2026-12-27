@@ -55,6 +55,7 @@ module pe_engine (
     reg [15:0] divc;
     reg [15:0] tmoc;
     reg        tmo_flag;
+    reg        tmo_sticky;   // a WAIT timed out since restart / last STATUS write
     reg        evt_wait;
     reg        sleeping;
     reg        stalled;
@@ -132,7 +133,7 @@ module pe_engine (
     wire [5:0] push_thr = (push_th == 5'd0) ? 6'd32 : {1'b0, push_th};
     wire [5:0] pull_thr = (pull_th == 5'd0) ? 6'd32 : {1'b0, pull_th};
 
-    wire [31:0] status = {3'd0, pc, 4'd0, sleeping, tmo_flag, stalled, run,
+    wire [31:0] status = {3'd0, pc, 3'd0, tmo_sticky, sleeping, tmo_flag, stalled, run,
                           3'd0, rx_empty, rx_full, rx_level,
                           3'd0, tx_empty, tx_full, tx_level};
 
@@ -517,6 +518,7 @@ module pe_engine (
             divc        <= 16'd0;
             tmoc        <= 16'd0;
             tmo_flag    <= 1'b0;
+            tmo_sticky  <= 1'b0;
             evt_wait    <= 1'b0;
             sleeping    <= 1'b0;
             stalled     <= 1'b0;
@@ -556,6 +558,7 @@ module pe_engine (
                     8'h25: tmo_limit <= wdata[15:0];
                     8'h26: x         <= wdata;
                     8'h27: y         <= wdata;
+                    8'h2A: tmo_sticky <= 1'b0;
                     8'h2D: pout      <= wdata[19:0];
                     8'h2E: poe       <= wdata[19:0];
                     default: ;
@@ -579,6 +582,7 @@ module pe_engine (
                 dly      <= 5'd0;
                 tmoc     <= 16'd0;
                 tmo_flag <= 1'b0;
+                tmo_sticky <= 1'b0;
                 evt_wait <= 1'b0;
                 sleeping <= 1'b0;
                 stalled  <= 1'b0;
@@ -594,6 +598,7 @@ module pe_engine (
                 poe      <= poe_n;
                 tmoc     <= tmoc_n;
                 tmo_flag <= tmo_flag_n;
+                if (is_wait && tmo_flag_n && !stall) tmo_sticky <= 1'b1;
                 evt_wait <= evt_wait_n;
                 stalled  <= stall;
                 sleeping <= sleep_n;
