@@ -8,6 +8,7 @@ from cocotb_tools.runner import get_runner
 UNIT_DIR = Path(__file__).resolve().parent
 TEST_DIR = UNIT_DIR.parent
 SRC_DIR = TEST_DIR.parent / "src"
+TOOLS_DIR = TEST_DIR.parent / "tools"
 
 
 def run_unit(
@@ -17,6 +18,7 @@ def run_unit(
     parameters: dict | None = None,
     tag: str = "",
     testcase: str | None = None,
+    extra_env: dict | None = None,
 ) -> None:
     """Build `sources` (relative to src/, or absolute) with `toplevel` and run cocotb module `tb_module`.
 
@@ -44,5 +46,8 @@ def run_unit(
         build_dir=build_dir,
         test_dir=build_dir,
         waves=True,
-        extra_env={"PYTHONPATH": os.pathsep.join([str(UNIT_DIR), str(TEST_DIR), os.environ.get("PYTHONPATH", "")])},
+        extra_env={
+            "PYTHONPATH": os.pathsep.join([str(UNIT_DIR), str(TEST_DIR), str(TOOLS_DIR), os.environ.get("PYTHONPATH", "")]),
+            **(extra_env or {}),
+        },
     )
