@@ -108,7 +108,7 @@ Every instruction takes one tick plus its delay. An instruction that stalls
 ### Energy features
 
 * **Per-engine clock gate.** All engine state except the divider and the sleep
-  flag sits behind one integrated clock gate (ICG) that is enabled only on
+  flag (which have their own gate) sits behind one integrated clock gate (ICG) that is enabled only on
   cycles where something can change: an instruction executes, a delay counts
   down, the host writes, or the engine restarts. With CLKDIV = 217 (UART at
   115200 baud) the engine's flops are clocked on fewer than 1% of cycles.
@@ -121,7 +121,14 @@ Every instruction takes one tick plus its delay. An instruction that stalls
   when the host writes that word. They are never clocked while a program runs,
   and a resettable latch (27.2 µm²) is 44% smaller than a flop (49.0 µm²) in this library.
 * **FIFO entries** are gated per entry, so a FIFO word is clocked only when it is
-  written.
+  written; the FIFO pointers are clocked only on a push, pop or clear.
+* **Everything else that would be clocked for nothing** has its own gate, each
+  enabled by the exact condition under which it can change: the LUTs' registered
+  outputs (only when a bit would change), the LUT control bytes (latch memory),
+  the divider and sleep flag (off while the engine is stopped or asleep), the
+  host frame decoder (only on SPI byte and frame events) and the global
+  registers. With no engine running, only the pin synchronisers and the SPI
+  target (its synchronisers and shift register) see every clock.
 
 ## Assembler
 

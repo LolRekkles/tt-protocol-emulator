@@ -1,0 +1,167 @@
+{
+  "ungated": {
+    "area_um2": 697248.405,
+    "scenarios": {
+      "idle": {
+        "power_W": {
+          "sequential": 0.01651753,
+          "combinational": 4.635928e-06,
+          "clock": 0.0,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.01652217
+        },
+        "window_s": 0.00026040000000000004,
+        "bytes": 0
+      },
+      "uart_rx_idle": {
+        "power_W": {
+          "sequential": 0.0164468,
+          "combinational": 4.677275e-06,
+          "clock": 0.0,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.01645148
+        },
+        "window_s": 0.00026040000000000004,
+        "bytes": 0
+      },
+      "uart_rx": {
+        "power_W": {
+          "sequential": 0.01642486,
+          "combinational": 1.138475e-05,
+          "clock": 0.0,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.01643624
+        },
+        "window_s": 0.0002592,
+        "bytes": 3,
+        "energy_per_byte_J": 1.4200911360000002e-06
+      },
+      "uart_tx": {
+        "power_W": {
+          "sequential": 0.01643454,
+          "combinational": 1.043187e-05,
+          "clock": 0.0,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.01644497
+        },
+        "window_s": 0.00026040000000000004,
+        "bytes": 3,
+        "energy_per_byte_J": 1.427423396e-06
+      }
+    }
+  },
+  "icg_scm": {
+    "area_um2": 557868.3138,
+    "scenarios": {
+      "idle": {
+        "power_W": {
+          "sequential": 0.001744122,
+          "combinational": 3.834452e-06,
+          "clock": 0.0001590707,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.001907023
+        },
+        "window_s": 0.00026040000000000004,
+        "bytes": 0
+      },
+      "uart_rx_idle": {
+        "power_W": {
+          "sequential": 0.001729553,
+          "combinational": 3.847047e-06,
+          "clock": 0.0001590707,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.001892466
+        },
+        "window_s": 0.00026040000000000004,
+        "bytes": 0
+      },
+      "uart_rx": {
+        "power_W": {
+          "sequential": 0.001741892,
+          "combinational": 9.42798e-06,
+          "clock": 0.0001602219,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.001911538
+        },
+        "window_s": 0.0002592,
+        "bytes": 3,
+        "energy_per_byte_J": 1.6515688320000002e-07
+      },
+      "uart_tx": {
+        "power_W": {
+          "sequential": 0.001719291,
+          "combinational": 9.220283e-06,
+          "clock": 0.0001594369,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.001887944
+        },
+        "window_s": 0.00026040000000000004,
+        "bytes": 3,
+        "energy_per_byte_J": 1.6387353920000001e-07
+      }
+    }
+  },
+  "gated": {
+    "area_um2": 548327.2536,
+    "scenarios": {
+      "idle": {
+        "power_W": {
+          "sequential": 0.0002006385,
+          "combinational": 3.786277e-06,
+          "clock": 0.0001996502,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.0004040771
+        },
+        "window_s": 0.00026040000000000004,
+        "bytes": 0
+      },
+      "uart_rx_idle": {
+        "power_W": {
+          "sequential": 0.0001984191,
+          "combinational": 3.796721e-06,
+          "clock": 0.0001996502,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.0004018681
+        },
+        "window_s": 0.00026040000000000004,
+        "bytes": 0
+      },
+      "uart_rx": {
+        "power_W": {
+          "sequential": 0.0002500572,
+          "combinational": 9.828409e-06,
+          "clock": 0.000204466,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.0004643535
+        },
+        "window_s": 0.0002592,
+        "bytes": 3,
+        "energy_per_byte_J": 4.0120142400000004e-08
+      },
+      "uart_tx": {
+        "power_W": {
+          "sequential": 0.000240881,
+          "combinational": 9.478427e-06,
+          "clock": 0.0002046366,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.0004549978
+        },
+        "window_s": 0.00026040000000000004,
+        "bytes": 3,
+        "energy_per_byte_J": 3.9493809040000004e-08
+      }
+    }
+  }
+}

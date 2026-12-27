@@ -21,7 +21,7 @@ The design is optimised for **energy and area**:
 
 Measured A/B against the same design without these (gate-level simulation of
 the synthesised IHP netlists, OpenSTA power from the simulation activity):
-see [docs/energy.md](docs/energy.md).
+**97–98% less power in every scenario (about 0.4 mW vs 16.5 mW at 50 MHz), 40 nJ instead of 1.4 µJ per UART byte, and 21% less area.** Details in [docs/energy.md](docs/energy.md).
 
 ## Documents
 

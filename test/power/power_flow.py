@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
-"""A/B energy measurement: clock-gated design vs the same design without clock gating.
+"""Energy measurement: the clock-gated design against the same design without clock gating.
 
-    ~/ttsetup/power.sh [--layout RUN_DIR] [scenario ...]
+    test/power/power.sh [--layout RUN_DIR] [scenario ...]
 
 For each design the flow
-  1. synthesises the chip with yosys to IHP sg13cmos5l cells,
+  1. synthesises the 4-engine chip with yosys to IHP sg13cmos5l cells,
   2. runs the gate-level netlist through each scenario in tb_power.py (Icarus +
      the PDK's cell models), dumping a VCD of only the measured window,
   3. asks OpenSTA for average power from that VCD (typical corner, 1.2 V, 25 C).
 
-Designs:
-  ungated  engine/FIFO/LUT RTL from commit 2cbbb83 (flip-flop memories, enable muxes,
-           no clock gates; sleep-on-WAIT already present), current top level
-  gated    current RTL (per-engine ICG, latch SCM imem + LUT tables, per-entry FIFO ICGs)
-  layout   (with --layout) the hardened gated netlist with its extracted parasitics
+Designs (see DESIGNS): ungated (no clock gates, flip-flop memories; sleep-on-WAIT
+already present), icg_scm (round 1: engine clock gates, latch memories, FIFO entry
+gates) and gated (the working tree). With --layout, also the hardened netlist with
+its extracted parasitics.
 
 Results go to test/power/results.json and results.md. Run inside the LibreLane
 nix shell (power.sh does that) so yosys, iverilog and sta are on PATH.
@@ -40,9 +39,20 @@ LIB = PDK / "libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.li
 CELLS = [PDK / "libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_stdcell.v"]
 CELLS += [p for p in [PDK / "libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_udp.v"] if p.exists()]
 TOP = "tt_um_lolrekkles_protoemu"
-BASE_COMMIT = "2cbbb83"
-CHIP = ["project.v", "pe_spi_target.v", "pe_host.v"]
-CORE = ["pe_engine.v", "pe_fifo.v", "pe_lut8.v"]
+FILES = ["project.v", "pe_spi_target.v", "pe_host.v", "pe_engine.v", "pe_fifo.v", "pe_lut8.v",
+         "pe_icg.v", "pe_scm.v"]
+# design -> {file: commit} (None = working tree); files absent from a design are left out
+DESIGNS = {
+    # no clock gating: engine/FIFO/LUT from before gating, top level + host from 8da620e
+    # (same as 2cbbb83 except loop-variable names that yosys mis-read as latches)
+    "ungated": {"project.v": "8da620e", "pe_spi_target.v": "8da620e", "pe_host.v": "8da620e",
+                "pe_engine.v": "2cbbb83", "pe_fifo.v": "2cbbb83", "pe_lut8.v": "2cbbb83"},
+    # round 1: per-engine ICG, latch SCM imem + LUT tables, per-entry FIFO ICGs
+    "icg_scm": {f: "8da620e" for f in FILES},
+    # final: round 2 also gates LUT state, LUT control (SCM), FIFO pointers, divider,
+    # host decoder and global registers
+    "gated": {f: None for f in FILES},
+}
 SCENARIOS = ["idle", "uart_rx_idle", "uart_rx", "uart_tx"]
 CLK_NS = 20.0
 
@@ -55,16 +65,13 @@ def prepare(design: str) -> Path:
     src = BUILD / design / "src"
     shutil.rmtree(src, ignore_errors=True)
     src.mkdir(parents=True)
-    for f in CHIP:
-        shutil.copy(REPO / "src" / f, src / f)
-    if design == "ungated":
-        for f in CORE:
-            text = subprocess.run(["git", "-C", str(REPO), "show", f"{BASE_COMMIT}:src/{f}"],
+    for f, commit in DESIGNS[design].items():
+        if commit is None:
+            shutil.copy(REPO / "src" / f, src / f)
+        else:
+            text = subprocess.run(["git", "-C", str(REPO), "show", f"{commit}:src/{f}"],
                                   check=True, capture_output=True, text=True).stdout
             (src / f).write_text(text)
-        return src
-    for f in CORE + ["pe_icg.v", "pe_scm.v"]:
-        shutil.copy(REPO / "src" / f, src / f)
     return src
 
 
@@ -153,7 +160,7 @@ def main():
     args = ap.parse_args()
 
     results = {}
-    designs = [("ungated", None, None), ("gated", None, None)]
+    designs = [(d, None, None) for d in DESIGNS]
     if args.layout:
         nl = next((args.layout / "final/nl").glob("*.nl.v"))
         spef = next((args.layout / "final/spef/nom").glob("*.spef"), None)
@@ -162,7 +169,7 @@ def main():
         if nl is None:
             nl = synth(design)
         meta = simulate(design, nl, args.scenarios)
-        results[design] = {"area_um2": area(design) if design != "layout" else None, "scenarios": {}}
+        results[design] = {"area_um2": area(design) if design in DESIGNS else None, "scenarios": {}}
         for s, m in meta.items():
             p = power(nl, m["vcd"], spef)
             t = m["clks"] * CLK_NS * 1e-9
@@ -175,17 +182,20 @@ def main():
 
 
 def write_md(results: dict):
-    rows = ["| Scenario | " + " | ".join(f"{d} power (µW)" for d in results) + " | saving | energy / byte (gated) |",
-            "|---|" + "---|" * len(results) + "---|---|"]
+    ds = list(results)
+    rows = ["| Scenario | " + " | ".join(f"{d} (µW)" for d in ds) + " | gated vs ungated | energy / byte (gated) |",
+            "|---|" + "---|" * len(ds) + "---|---|"]
     for s in results["gated"]["scenarios"]:
-        pw = [results[d]["scenarios"][s]["power_W"]["total"] * 1e6 for d in results]
-        u, g = pw[0], pw[1]
+        pw = {d: results[d]["scenarios"][s]["power_W"]["total"] * 1e6 for d in ds}
         e = results["gated"]["scenarios"][s].get("energy_per_byte_J")
-        rows.append(f"| {s} | " + " | ".join(f"{v:.1f}" for v in pw)
-                    + f" | {100 * (1 - g / u):.0f}% | " + (f"{e * 1e9:.2f} nJ" if e else "—") + " |")
-    a = [results[d]["area_um2"] for d in ("ungated", "gated")]
-    rows += ["", f"Synthesised cell area: ungated {a[0]:,.0f} µm², gated {a[1]:,.0f} µm² "
-             f"({100 * (1 - a[1] / a[0]):.0f}% smaller)."]
+        eu = results["ungated"]["scenarios"][s].get("energy_per_byte_J")
+        rows.append(f"| {s} | " + " | ".join(f"{pw[d]:.0f}" for d in ds)
+                    + f" | {100 * (1 - pw['gated'] / pw['ungated']):.0f}% lower | "
+                    + (f"{e * 1e9:.1f} nJ (ungated {eu * 1e9:.1f} nJ)" if e else "—") + " |")
+    rows += ["", "| Design | Synthesised cell area (µm²) |", "|---|---|"]
+    for d in ds:
+        if results[d]["area_um2"]:
+            rows.append(f"| {d} | {results[d]['area_um2']:,.0f} |")
     (HERE / "results.md").write_text("\n".join(rows) + "\n")
     print("\n".join(rows))
 
