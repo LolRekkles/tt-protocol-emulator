@@ -32,7 +32,7 @@ async def test_host_link(dut):
     c = await chip_up(dut)
     assert await c.host.read(isa.G_ID) == 0x50450001
     caps = await c.host.read(isa.G_CAPS)
-    assert caps & 0xF == 4, f"expected 4 engines, CAPS={caps:#x}"
+    assert caps & 0xF == 3, f"expected 3 engines, CAPS={caps:#x}"
     for v in (0xDEADBEEF, 0x12345678):
         await c.host.write(isa.G_SCRATCH, v)
         assert await c.host.read(isa.G_SCRATCH) == v

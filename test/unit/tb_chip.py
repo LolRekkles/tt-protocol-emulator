@@ -292,8 +292,8 @@ async def i2c_nack_and_stuck_bus_timeout(dut):
 @cocotb.test()
 async def ws2812_bits(dut):
     c = await chip_up(dut)
-    await c.load(3, prog("ws2812"))
-    await c.start([3])
+    await c.load(2, prog("ws2812"))
+    await c.start([2])
     leds = [(0xFF, 0x00, 0x81), (0x12, 0x34, 0x56)]
     highs, lows = [], []
 
@@ -481,7 +481,7 @@ async def host_driver_runs_uart_tx(dut):
     t = cocotb.start_soon(rx())
 
     def host_side():
-        assert chip.check() == 4
+        assert chip.check() == 3
         chip.load(0, image)
         chip.start([0])
         for b in data:
