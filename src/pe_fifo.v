@@ -38,7 +38,11 @@ module pe_fifo (
         end
     endgenerate
 
-    always @(posedge clk) begin
+    // pointers are clocked only when they can change
+    wire pclk;
+    pe_icg u_pg (.clk(clk), .en(!rst_n || clear || do_push || do_pop), .gclk(pclk));
+
+    always @(posedge pclk) begin
         if (!rst_n || clear) begin
             rp    <= 2'd0;
             wp    <= 2'd0;

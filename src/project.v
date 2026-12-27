@@ -131,7 +131,11 @@ module tt_um_lolrekkles_protoemu #(
         end
     end
 
-    always @(posedge clk) begin
+    // global registers are clocked only on host writes and event changes
+    wire gclk_g;
+    pe_icg u_gg (.clk(clk), .en(!rst_n || g_we || (|ev_set_all) || (|ev_clr_all)), .gclk(gclk_g));
+
+    always @(posedge gclk_g) begin
         if (!rst_n) begin
             scratch <= 32'd0;
             run     <= {NE{1'b0}};

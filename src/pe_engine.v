@@ -483,9 +483,14 @@ module pe_engine (
         .waddr(addr[4:0]), .wdata(wdata[15:0]), .q(imem_q)
     );
 
-    // Always-clocked part: the divider and the sleep flag (which must see the
-    // wake condition while everything else is gated off).
-    always @(posedge clk) begin
+    // Divider and sleep flag: on their own clock gate, which stays on while the
+    // divider counts and goes off while the engine is stopped (divc already 0)
+    // or asleep. The wake condition reaches it through `exec`.
+    wire aux_en = !rst_n || restart || exec || (run && !sleeping) || (divc != 16'd0) || (!run && sleeping);
+    wire aux_clk;
+    pe_icg u_auxg (.clk(clk), .en(aux_en), .gclk(aux_clk));
+
+    always @(posedge aux_clk) begin
         if (!rst_n) begin
             divc     <= 16'd0;
             sleeping <= 1'b0;

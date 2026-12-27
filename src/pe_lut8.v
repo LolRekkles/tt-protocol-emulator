@@ -36,9 +36,15 @@ module pe_lut8 (
         .clk(clk), .rst_n(rst_n), .we(we && !addr[3]),
         .waddr(addr[2:0]), .wdata(wdata), .q(tab)
     );
-    reg [7:0]  c_reg, c_tick, c_pen;
-    reg [4:0]  c_pin [0:7];
-    reg [7:0]  q;
+    // control bytes: 8 x 8-bit latch SCM, byte k = {pin[4:0], pin_en, tick_clk, registered}
+    wire [63:0] ctl;
+    pe_scm #(.W(8), .D(8), .AW(3)) u_ctl (
+        .clk(clk), .rst_n(rst_n), .we(we && addr[3]),
+        .waddr(addr[2:0]), .wdata(wdata[7:0]), .q(ctl)
+    );
+    wire [7:0] c_reg, c_tick, c_pen;
+    wire [4:0] c_pin [0:7];
+    reg  [7:0] q;
 
     wire [15:0] src = {q, ext};
     wire [7:0]  f;
@@ -50,38 +56,35 @@ module pe_lut8 (
             wire [15:0] sel_k = tab[32*k + 16 +: 16];
             wire [3:0] idx = {src[sel_k[15:12]], src[sel_k[11:8]], src[sel_k[7:4]], src[sel_k[3:0]]};
             assign f[k] = tt_k[idx];
+            assign c_reg[k]  = ctl[8*k];
+            assign c_tick[k] = ctl[8*k + 1];
+            assign c_pen[k]  = ctl[8*k + 2];
+            assign c_pin[k]  = ctl[8*k + 3 +: 5];
             assign out[k] = c_reg[k] ? q[k] : f[k];
         end
     endgenerate
 
+    // q_k loads f_k every clock (or every engine tick if tick_clk). Its clock is
+    // gated off on cycles where no q bit would change, so idle LUTs cost nothing.
+    wire [7:0] q_load = ~c_tick | {8{tick}};
+    wire       q_en   = !rst_n || clear || |((f ^ q) & q_load);
+    wire       q_clk;
+    pe_icg u_qg (.clk(clk), .en(q_en), .gclk(q_clk));
+
     integer i;
-    always @(posedge clk) begin
-        if (!rst_n) begin
-            c_reg  <= 8'd0;
-            c_tick <= 8'd0;
-            c_pen  <= 8'd0;
-            for (i = 0; i < 8; i = i + 1) c_pin[i] <= 5'd0;
+    always @(posedge q_clk) begin
+        if (!rst_n || clear)
             q <= 8'd0;
-        end else begin
-            if (we && addr[3]) begin
-                c_reg[addr[2:0]]  <= wdata[0];
-                c_tick[addr[2:0]] <= wdata[1];
-                c_pen[addr[2:0]]  <= wdata[2];
-                c_pin[addr[2:0]]  <= wdata[7:3];
-            end
+        else
             for (i = 0; i < 8; i = i + 1)
-                if (clear)
-                    q[i] <= 1'b0;
-                else if (!c_tick[i] || tick)
-                    q[i] <= f[i];
-        end
+                if (q_load[i]) q[i] <= f[i];
     end
 
     always @* begin
         if (!addr[3])
             rdata = tab[32*addr[2:0] +: 32];
         else
-            rdata = {24'd0, c_pin[addr[2:0]], c_pen[addr[2:0]], c_tick[addr[2:0]], c_reg[addr[2:0]]};
+            rdata = {24'd0, ctl[8*addr[2:0] +: 8]};
     end
 
     integer p, j;

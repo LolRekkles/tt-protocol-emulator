@@ -38,6 +38,7 @@ see [docs/energy.md](docs/energy.md).
 | `tools/pasm.py` | assembler (`python3 tools/pasm.py programs/uart_tx.pasm -o out.json`) |
 | `tools/pe_model.py` | cycle-accurate Python model of one engine |
 | `tools/drivers.py` | host-side helpers for the example programs |
+| `host/protoemu.py` | MicroPython/CPython driver for the demo board (tested against the RTL through cocotb) |
 | `programs/` | example programs |
 | `test/test.py` | top-level tests (RTL and gate level, run by CI) |
 | `test/unit/` | full chip suite, random differential test, unit tests (`pytest test/unit`) |

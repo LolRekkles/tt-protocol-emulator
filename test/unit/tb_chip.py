@@ -452,3 +452,40 @@ async def uart_rx_sleeps_until_start_bit(dut):
     assert got == [0x48, 0x69]
     dut._log.info(f"RX engine active {active_clks}/{total} clocks ({100 * active_clks / total:.1f}%)")
     assert active_clks < 0.75 * total
+
+
+# ------------------------------------------------------------- board driver
+@cocotb.test()
+async def host_driver_runs_uart_tx(dut):
+    """host/protoemu.py, the driver meant for the demo board, checks the chip, loads
+    uart_tx and pushes bytes through the real host link (driver runs in a thread)."""
+    import sys
+    from cocotb._bridge import bridge, resume   # cocotb 2.0's thread bridge
+    sys.path.insert(0, str(PROG.parent / "host"))
+    import protoemu
+
+    c = await chip_up(dut)
+
+    class Link:
+        def transfer(self, tx):
+            return resume(c.host.transfer)(tx)
+
+    chip = protoemu.ProtoEmu(Link())
+    image = prog("uart_tx", CLKDIV=25).to_json()
+    data = list(b"Hi!")
+    got = []
+
+    async def rx():
+        for _ in data:
+            got.append(await uart_receive(dut.clk, uo_bit(dut, 0), 50, timeout_clks=200_000))
+    t = cocotb.start_soon(rx())
+
+    def host_side():
+        assert chip.check() == 4
+        chip.load(0, image)
+        chip.start([0])
+        for b in data:
+            chip.push(0, b)
+    await bridge(host_side)()
+    await t
+    assert got == data, got

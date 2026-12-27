@@ -31,7 +31,11 @@ module pe_host (
     reg [23:0] wbuf;
     reg [31:0] rbuf;
 
-    always @(posedge clk) begin
+    // the decoder only changes on SPI byte/frame events and the strobes after them
+    wire hclk;
+    pe_icg u_hg (.clk(clk), .en(!rst_n || frame_start || rx_valid || reg_we || reg_re), .gclk(hclk));
+
+    always @(posedge hclk) begin
         if (!rst_n) begin
             cnt       <= 3'd0;
             is_read   <= 1'b0;

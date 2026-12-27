@@ -24,6 +24,11 @@
   "//": "the design has ample slack at 50 MHz, so map for area and let the resizer fix the rest.",
   "SYNTH_STRATEGY": "AREA 0",
 
+  "//": "Timing constraints: LibreLane's default SDC plus a 2-cycle setup check on the latch",
+  "//": "memory write paths (see the comments in protoemu.sdc).",
+  "PNR_SDC_FILE": "dir::protoemu.sdc",
+  "SIGNOFF_SDC_FILE": "dir::protoemu.sdc",
+
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
   "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
