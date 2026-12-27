@@ -46,3 +46,13 @@ async def uart_receive(
     if get_line() != 1:
         raise AssertionError("framing")
     return value
+
+
+async def uart_send(clk, set_line: Callable[[int], None], clks_per_bit: int, byte: int,
+                    stop_bits: int = 1, bad_stop: bool = False) -> None:
+    """Drive one 8N1 frame (LSB first). `bad_stop` sends a 0 stop bit (framing error)."""
+    bits = [0] + [(byte >> i) & 1 for i in range(8)] + [0 if bad_stop else 1] * stop_bits
+    for b in bits:
+        set_line(b)
+        await ClockCycles(clk, clks_per_bit)
+    set_line(1)

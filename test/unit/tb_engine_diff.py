@@ -20,7 +20,7 @@ from cocotb.triggers import FallingEdge, ReadOnly, RisingEdge, Timer
 import pe_isa as isa
 from pe_model import EngineModel
 
-FIELDS = ["pc", "x", "y", "isr", "osr", "isr_cnt", "osr_cnt", "dly", "pout", "poe", "tmo_flag", "sleeping"]
+FIELDS = ["pc", "x", "y", "isr", "osr", "isr_cnt", "osr_cnt", "dly", "pout", "poe", "tmo_flag", "sleeping", "tmo_sticky"]
 
 
 def rand_instr(rng: random.Random) -> int:
@@ -148,6 +148,8 @@ async def random_programs_match_model(dut):
                 ev ^= 1 << rng.randrange(8)
             r = rng.random()
             write = (isa.E_TXFIFO, rng.getrandbits(32)) if r < 0.05 else None
+            if 0.1 <= r < 0.11:
+                write = (isa.E_STATUS, 0)
             pop = 0.05 <= r < 0.1
             restart = 1 if rng.random() < 0.003 else 0
             run = 0 if rng.random() < 0.02 else 1

@@ -12,7 +12,6 @@ See docs/isa.md for the language.
 from __future__ import annotations
 
 import argparse
-import itertools
 import json
 import re
 import sys
@@ -69,6 +68,7 @@ class Image:
     luts: dict[int, Lut] = field(default_factory=dict)
     labels: dict[str, int] = field(default_factory=dict)
     defines: dict[str, int] = field(default_factory=dict)
+    cmdline_defines: set[str] = field(default_factory=set)
     listing: list[str] = field(default_factory=list)
 
     # --- register values
@@ -105,18 +105,27 @@ class Image:
 
 # ---------------------------------------------------------------- helpers
 def _num(tok: str, img: Image) -> int:
+    """A number, a .define name, or a constant expression of those (+ - * // % << >> & | ^ ~ ())."""
     tok = tok.strip()
     if tok in img.defines:
         return img.defines[tok]
     try:
         return int(tok, 0)
     except ValueError:
-        raise AsmError(f"expected a number, got {tok!r}") from None
+        pass
+    names = re.findall(r"[A-Za-z_]\w*", re.sub(r"0[xXbBoO][0-9a-fA-F_]+", "", tok))
+    unknown = [n for n in names if n not in img.defines]
+    if unknown or re.search(r"[^\w\s+\-*/%<>&|^~()]", tok):
+        raise AsmError(f"expected a number or constant expression, got {tok!r}")
+    try:
+        return int(eval(tok, {"__builtins__": {}}, dict(img.defines)))  # noqa: S307 - names checked above
+    except Exception:
+        raise AsmError(f"cannot evaluate {tok!r}") from None
 
 
 def _pin(tok: str, img: Image) -> int:
-    tok = tok.strip().lower()
-    if tok.startswith("p") and tok[1:].isdigit():
+    tok = tok.strip()
+    if tok[:1] in "pP" and tok[1:].isdigit():
         return int(tok[1:])
     return _num(tok, img)
 
@@ -136,10 +145,10 @@ def _pinlist(text: str, img: Image) -> int:
 
 
 def _jmp_src(tok: str, img: Image) -> int:
-    t = tok.strip().lower()
-    if t.startswith("l") and t[1:].isdigit():
+    t = tok.strip()
+    if t[:1] in "lL" and t[1:].isdigit():
         return 20 + int(t[1:])
-    if t.startswith("e") and t[1:].isdigit():
+    if t[:1] in "eE" and t[1:].isdigit():
         return 28 + int(t[1:])
     return _pin(t, img)
 
@@ -174,7 +183,7 @@ def _split_mods(line: str, img: Image) -> tuple[str, int | None, int]:
         delay = _num(m.group(1), img)
         line = line[: m.start()]
     side = None
-    m = re.search(r"\bside\s+(\S+)\s*$", line)
+    m = re.search(r"\bside\s+(.+?)\s*$", line)
     if m:
         side = _num(m.group(1), img)
         line = line[: m.start()]
@@ -250,7 +259,8 @@ def _directive(line: str, img: Image, pc: int) -> None:
         img.name = rest
     elif d == ".define":
         name, val = rest.split(None, 1)
-        img.defines[name] = _num(val, img)
+        if name not in img.cmdline_defines:   # -D on the command line wins
+            img.defines[name] = _num(val, img)
     elif d == ".clkdiv":
         img.clkdiv = _num(rest, img)
     elif d == ".wrap_target":
@@ -315,6 +325,7 @@ def _directive(line: str, img: Image, pc: int) -> None:
 def assemble(text: str, defines: dict[str, int] | None = None) -> Image:
     img = Image()
     img.defines.update(defines or {})
+    img.cmdline_defines = set(defines or {})
     lines = []
     for n, raw in enumerate(text.splitlines(), 1):
         line = re.split(r"[;#]|//", raw, maxsplit=1)[0].strip()

@@ -90,6 +90,7 @@ class EngineModel:
         self.isr_cnt, self.osr_cnt = 0, 32
         self.dly = self.divc = self.tmoc = 0
         self.tmo_flag = self.evt_wait = self.sleeping = self.stalled = 0
+        self.tmo_sticky = 0
         self.pout = self.poe = 0
         self.txf, self.rxf = Fifo(), Fifo()
         # outputs of the last clock
@@ -140,7 +141,7 @@ class EngineModel:
         t, r = self.txf, self.rxf
         return (t.level | int(t.full) << 3 | int(t.empty) << 4 | r.level << 8 | int(r.full) << 11
                 | int(r.empty) << 12 | self._run << 16 | self.stalled << 17 | self.tmo_flag << 18
-                | self.sleeping << 19 | self.pc << 24)
+                | self.sleeping << 19 | self.tmo_sticky << 20 | self.pc << 24)
 
     # ------------------------------------------------------------- one clock
     def clock(self, pins_in: int = 0, ev_flags: int = 0, run: int = 1, restart: int = 0) -> None:
@@ -399,11 +400,14 @@ class EngineModel:
             self.pc, self.x, self.y, self.isr, self.osr = self.start_pc, 0, 0, 0, 0
             self.isr_cnt, self.osr_cnt, self.dly, self.tmoc = 0, 32, 0, 0
             self.tmo_flag = self.evt_wait = self.sleeping = self.stalled = 0
+            self.tmo_sticky = 0
         elif exec_:
             self.pc, self.x, self.y, self.isr, self.osr = pc_n, x_n, y_n, isr_n, osr_n
             self.isr_cnt, self.osr_cnt = isr_cnt_n, osr_cnt_n
             self.pout, self.poe = pout_n, poe_n
             self.tmoc, self.tmo_flag, self.evt_wait = tmoc_n, tmo_flag_n, evt_wait_n
+            if op == 1 and tmo_flag_n and not stall:
+                self.tmo_sticky = 1
             self.stalled, self.sleeping = int(stall), sleep_n
             self.dly = 0 if stall else delay_v
             if tmo_wr:
@@ -433,6 +437,8 @@ class EngineModel:
             self.mask = v & M20
         elif off == isa.E_TIMEOUT:
             self.tmo_limit = v & 0xFFFF
+        elif off == isa.E_STATUS:
+            self.tmo_sticky = 0
         elif off == isa.E_X:
             self.x = v
         elif off == isa.E_Y:
@@ -450,5 +456,5 @@ class EngineModel:
     def state(self) -> dict:
         return {"pc": self.pc, "x": self.x, "y": self.y, "isr": self.isr, "osr": self.osr,
                 "isr_cnt": self.isr_cnt, "osr_cnt": self.osr_cnt, "dly": self.dly, "pout": self.pout,
-                "poe": self.poe, "tmo_flag": self.tmo_flag, "sleeping": self.sleeping,
+                "poe": self.poe, "tmo_flag": self.tmo_flag, "sleeping": self.sleeping, "tmo_sticky": self.tmo_sticky,
                 "tx_level": self.txf.level, "rx_level": self.rxf.level}
