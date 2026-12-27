@@ -1,42 +1,65 @@
 ![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/fpga/badge.svg)
 
-# Tiny Tapeout Verilog Project Template
+# Protocol Emulator: four clock-gated programmable I/O engines
 
-- [Read the documentation for project](docs/info.md)
+A Tiny Tapeout chip (IHP 130 nm, 8x4 tiles) for the Jane Street protocol
+emulator ASIC competition. Four independent engines each run a small program
+that drives and samples pins with clock-cycle timing, so UART, SPI (controller
+and target, modes 0–3), I2C (100/400 kHz, clock stretching, bus timeout),
+WS2812 LEDs and quadrature decoders are firmware, loaded at run time over a
+4-wire SPI host link.
 
-## What is Tiny Tapeout?
+The design is optimised for **energy and area**:
 
-Tiny Tapeout is an educational project that aims to make it easier and cheaper than ever to get your digital and analog designs manufactured on a real chip.
+* **per-engine integrated clock gates** clock an engine's state only on cycles
+  where it can change;
+* **sleep-on-WAIT** stops an engine, divider included, until the awaited pin,
+  event or LUT output changes;
+* **latch-based standard-cell memory** (each word behind its own clock gate)
+  for the instruction memory and LUT tables, never clocked while a program runs;
+* **per-entry clock gates** on the FIFOs.
 
-To learn more and get started, visit https://tinytapeout.com.
+Measured A/B against the same design without these (gate-level simulation of
+the synthesised IHP netlists, OpenSTA power from the simulation activity):
+see [docs/energy.md](docs/energy.md).
 
-## Set up your Verilog project
+## Documents
 
-1. Add your Verilog files to the `src` folder.
-2. Edit the [info.yaml](info.yaml) and update information about your project, paying special attention to the `source_files` and `top_module` properties. If you are upgrading an existing Tiny Tapeout project, check out our [online info.yaml migration tool](https://tinytapeout.github.io/tt-yaml-upgrade-tool/).
-3. Edit [docs/info.md](docs/info.md) and add a description of your project.
-4. Adapt the testbench to your design. See [test/README.md](test/README.md) for more information.
+* [docs/info.md](docs/info.md): datasheet page (how it works, how to test)
+* [docs/reference.md](docs/reference.md): host link, register map, instruction set, example programs
+* [docs/energy.md](docs/energy.md): energy and area measurements and how to reproduce them
+* [docs/verification.md](docs/verification.md): how the design was verified, and how it was made
 
-The GitHub action will automatically build the ASIC files using [LibreLane](https://www.zerotoasiccourse.com/terminology/librelane/).
+## Layout
 
-## Enable GitHub actions to build the results page
+| Path | Contents |
+|---|---|
+| `src/` | RTL: `project.v` (top), `pe_engine.v`, `pe_lut8.v`, `pe_fifo.v`, `pe_scm.v`, `pe_icg.v`, `pe_host.v`, `pe_spi_target.v` |
+| `tools/pasm.py` | assembler (`python3 tools/pasm.py programs/uart_tx.pasm -o out.json`) |
+| `tools/pe_model.py` | cycle-accurate Python model of one engine |
+| `tools/drivers.py` | host-side helpers for the example programs |
+| `programs/` | example programs |
+| `test/test.py` | top-level tests (RTL and gate level, run by CI) |
+| `test/unit/` | full chip suite, random differential test, unit tests (`pytest test/unit`) |
+| `test/models/` | bus models written from the protocol specs (UART, SPI, I2C) |
+| `test/power/` | A/B energy measurement flow |
 
-- [Enabling GitHub Pages](https://tinytapeout.com/faq/#my-github-action-is-failing-on-the-pages-part)
+## Running the tests
 
-## Resources
+```bash
+cd test && make -B                 # top-level cocotb tests (Icarus)
+```
 
-- [FAQ](https://tinytapeout.com/faq/)
-- [Digital design lessons](https://tinytapeout.com/digital_design/)
-- [Learn how semiconductors work](https://tinytapeout.com/siliwiz/)
-- [Join the community](https://tinytapeout.com/discord)
-- [Build your design locally](https://www.tinytapeout.com/guides/local-hardening/)
+```bash
+cd test && pytest -v unit          # full suite: unit, chip-level and differential tests
+```
 
-## What next?
+```bash
+DIFF_CASES=1000 DIFF_SEED=7 pytest -v unit -k engine   # more random programs
+```
 
-- [Submit your design to the next shuttle](https://app.tinytapeout.com/).
-- Edit [this README](README.md) and explain your design, how it works, and how to test it.
-- Share your project on your social network of choice:
-  - LinkedIn [#tinytapeout](https://www.linkedin.com/search/results/content/?keywords=%23tinytapeout) [@TinyTapeout](https://www.linkedin.com/company/100708654/)
-  - Mastodon [#tinytapeout](https://chaos.social/tags/tinytapeout) [@matthewvenn](https://chaos.social/@matthewvenn)
-  - X (formerly Twitter) [#tinytapeout](https://twitter.com/hashtag/tinytapeout) [@tinytapeout](https://twitter.com/tinytapeout)
-  - Bluesky [@tinytapeout.com](https://bsky.app/profile/tinytapeout.com)
+## About Tiny Tapeout
+
+Tiny Tapeout is an educational project that makes it easier and cheaper than
+ever to get digital and analog designs manufactured on a real chip. See
+https://tinytapeout.com.

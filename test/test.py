@@ -1,40 +1,59 @@
 # SPDX-FileCopyrightText: © 2024 Tiny Tapeout
 # SPDX-License-Identifier: Apache-2.0
+"""Top-level tests run by the Tiny Tapeout CI on the RTL and on the gate-level netlist.
 
-import cocotb
-from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles
+The chip is driven only through its pins: the 4-wire SPI host link loads the
+example programs, and bus models check the protocol pins. The full suite (19
+tests, plus a random differential test of the engine against a Python model)
+is in test/unit; this file runs a quick subset that also fits a gate-level sim.
+"""
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE / "unit"), str(HERE.parent / "tools")]
+
+import cocotb  # noqa: E402
+
+import pe_isa as isa  # noqa: E402
+import tb_chip  # noqa: E402  (helpers only; its own tests are not collected here)
+from models.chip import Chip  # noqa: E402
+
+
+async def chip_up(dut) -> Chip:
+    c = Chip(dut)
+    await c.reset()
+    return c
 
 
 @cocotb.test()
-async def test_project(dut):
-    dut._log.info("Start")
+async def test_host_link(dut):
+    """Chip ID, capabilities and a scratch register round trip over the SPI host link."""
+    c = await chip_up(dut)
+    assert await c.host.read(isa.G_ID) == 0x50450001
+    caps = await c.host.read(isa.G_CAPS)
+    assert caps & 0xF == 4, f"expected 4 engines, CAPS={caps:#x}"
+    for v in (0xDEADBEEF, 0x12345678):
+        await c.host.write(isa.G_SCRATCH, v)
+        assert await c.host.read(isa.G_SCRATCH) == v
 
-    # Set the clock period to 10 us (100 KHz)
-    clock = Clock(dut.clk, 10, unit="us")
-    cocotb.start_soon(clock.start())
 
-    # Reset
-    dut._log.info("Reset")
-    dut.ena.value = 1
-    dut.ui_in.value = 0
-    dut.uio_in.value = 0
-    dut.rst_n.value = 0
-    await ClockCycles(dut.clk, 10)
-    dut.rst_n.value = 1
+@cocotb.test()
+async def test_uart_tx(dut):
+    """Engine 0 runs the UART transmitter at 1 Mbaud; a UART model checks the bytes on uo[0]."""
+    c = await chip_up(dut)
+    await tb_chip.uart_tx_case(dut, c, 25, [0x55, 0xA5, 0x0F])
 
-    dut._log.info("Test project behavior")
 
-    # Set the input values you want to test
-    dut.ui_in.value = 20
-    dut.uio_in.value = 30
+@cocotb.test()
+async def test_spi_controller(dut):
+    """Engine 0 runs the SPI controller (mode 0) against an SPI device model."""
+    c = await chip_up(dut)
+    await tb_chip.spi_case(dut, c, 0, 3, [[0x9F, 0x00]])
 
-    # Wait for one clock cycle to see the output values
-    await ClockCycles(dut.clk, 1)
 
-    # The following assersion is just an example of how to check the output values.
-    # Change it to match the actual expected output of your module:
-    assert dut.uo_out.value == 50
-
-    # Keep testing the module by changing the input values, waiting for
-    # one or more clock cycles, and asserting the expected output values.
+@cocotb.test()
+async def test_uart_rx(dut):
+    """Engine 1 runs the sleeping UART receiver; a UART model sends bytes on ui[3]."""
+    c = await chip_up(dut)
+    await tb_chip.uart_rx_case(dut, c, "uart_rx", 7, [0x3C, 0xC3])

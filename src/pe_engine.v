@@ -45,7 +45,7 @@ module pe_engine (
     reg [19:0] mask;
     reg [15:0] tmo_limit;
 
-    reg [15:0] imem [0:31];
+    wire [511:0] imem_q;   // 32 x 16-bit instruction memory (latch SCM, see pe_icg.v)
 
     // ------------------------------------------------------------------- state
     reg [4:0]  pc;
@@ -114,7 +114,7 @@ module pe_engine (
     assign pin_oe  = poe;
 
     // ------------------------------------------------------------- decoding
-    wire [15:0] ins = imem[pc];
+    wire [15:0] ins = imem_q[{pc, 4'b0000} +: 16];
     wire [2:0]  op  = ins[15:13];
     wire [4:0]  ds  = ins[12:8];
     wire [1:0]  sc  = (side_cnt == 2'd3) ? 2'd2 : side_cnt;
@@ -478,12 +478,34 @@ module pe_engine (
     assign active = run && !sleeping;
 
     // --------------------------------------------------------------- sequential
+    pe_scm #(.W(16), .D(32), .AW(5)) u_imem (
+        .clk(clk), .rst_n(rst_n), .we(we && addr[7:5] == 3'd0),
+        .waddr(addr[4:0]), .wdata(wdata[15:0]), .q(imem_q)
+    );
+
+    // Always-clocked part: the divider and the sleep flag (which must see the
+    // wake condition while everything else is gated off).
     always @(posedge clk) begin
-        if (we && addr[7:5] == 3'd0)
-            imem[addr[4:0]] <= wdata[15:0];
+        if (!rst_n) begin
+            divc     <= 16'd0;
+            sleeping <= 1'b0;
+        end else begin
+            if (!run || restart || sleeping || tick)
+                divc <= 16'd0;
+            else
+                divc <= divc + 16'd1;
+            if (restart || !run) sleeping <= 1'b0;
+            else if (exec)       sleeping <= sleep_n;
+        end
     end
 
-    always @(posedge clk) begin
+    // Everything else is clocked only on cycles where it can change: reset,
+    // a host write, a restart, an executed instruction or a delay tick.
+    wire core_en = !rst_n || we || restart || exec || (tick && dly != 5'd0);
+    wire gclk;
+    pe_icg u_cg (.clk(clk), .en(core_en), .gclk(gclk));
+
+    always @(posedge gclk) begin
         if (!rst_n) begin
             cfg_div     <= 16'd1;
             wrap_bot    <= 5'd0;
@@ -515,12 +537,10 @@ module pe_engine (
             isr_cnt     <= 6'd0;
             osr_cnt     <= 6'd32;
             dly         <= 5'd0;
-            divc        <= 16'd0;
             tmoc        <= 16'd0;
             tmo_flag    <= 1'b0;
             tmo_sticky  <= 1'b0;
             evt_wait    <= 1'b0;
-            sleeping    <= 1'b0;
             stalled     <= 1'b0;
             pout        <= 20'd0;
             poe         <= 20'd0;
@@ -565,12 +585,6 @@ module pe_engine (
                 endcase
             end
 
-            // divider
-            if (!run || restart || sleeping || tick)
-                divc <= 16'd0;
-            else
-                divc <= divc + 16'd1;
-
             if (restart) begin
                 pc       <= start_pc;
                 x        <= 32'd0;
@@ -584,7 +598,6 @@ module pe_engine (
                 tmo_flag <= 1'b0;
                 tmo_sticky <= 1'b0;
                 evt_wait <= 1'b0;
-                sleeping <= 1'b0;
                 stalled  <= 1'b0;
             end else if (exec) begin
                 pc       <= pc_n;
@@ -601,13 +614,11 @@ module pe_engine (
                 if (is_wait && tmo_flag_n && !stall) tmo_sticky <= 1'b1;
                 evt_wait <= evt_wait_n;
                 stalled  <= stall;
-                sleeping <= sleep_n;
                 dly      <= stall ? 5'd0 : delay_v;
                 if (tmo_wr) tmo_limit <= tmo_wr_v;
             end else if (tick && dly != 5'd0) begin
                 dly <= dly - 5'd1;
             end
-            if (!run) sleeping <= 1'b0;
         end
     end
 

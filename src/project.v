@@ -121,12 +121,13 @@ module tt_um_lolrekkles_protoemu #(
 
     // event flags: set wins over clear
     reg [7:0] ev_set_all, ev_clr_all;
+    integer m;   // each always block gets its own loop variable
     always @* begin
         ev_set_all = (g_we && off == 8'h05) ? reg_wdata[7:0]  : 8'd0;
         ev_clr_all = (g_we && off == 8'h05) ? reg_wdata[15:8] : 8'd0;
-        for (k = 0; k < NE; k = k + 1) begin
-            ev_set_all = ev_set_all | e_evs[k];
-            ev_clr_all = ev_clr_all | e_evc[k];
+        for (m = 0; m < NE; m = m + 1) begin
+            ev_set_all = ev_set_all | e_evs[m];
+            ev_clr_all = ev_clr_all | e_evc[m];
         end
     end
 
@@ -143,8 +144,10 @@ module tt_um_lolrekkles_protoemu #(
     end
 
     // ------------------------------------------------------------ host reads
+    integer r;
     always @* begin
         reg_rdata = 32'd0;
+        r = 0;
         if (g_sel) begin
             case (off)
                 8'h00: reg_rdata = CHIP_ID;
@@ -159,8 +162,8 @@ module tt_um_lolrekkles_protoemu #(
                 default: ;
             endcase
         end else begin
-            for (k = 0; k < NE; k = k + 1)
-                if ({25'd0, page} == k + 1) reg_rdata = e_rdata[k];
+            for (r = 0; r < NE; r = r + 1)
+                if ({25'd0, page} == r + 1) reg_rdata = e_rdata[r];
         end
     end
 

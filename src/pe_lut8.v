@@ -30,8 +30,12 @@ module pe_lut8 (
     output reg  [19:0] ovr_val
 );
 
-    reg [15:0] tt  [0:7];
-    reg [15:0] sel [0:7];
+    // truth tables + input selects: 8 x 32-bit latch SCM, word k = {sel_k, tt_k}
+    wire [255:0] tab;
+    pe_scm #(.W(32), .D(8), .AW(3)) u_tab (
+        .clk(clk), .rst_n(rst_n), .we(we && !addr[3]),
+        .waddr(addr[2:0]), .wdata(wdata), .q(tab)
+    );
     reg [7:0]  c_reg, c_tick, c_pen;
     reg [4:0]  c_pin [0:7];
     reg [7:0]  q;
@@ -42,29 +46,15 @@ module pe_lut8 (
     genvar k;
     generate
         for (k = 0; k < 8; k = k + 1) begin : g_lut
-            wire [3:0] s0 = sel[k][3:0];
-            wire [3:0] s1 = sel[k][7:4];
-            wire [3:0] s2 = sel[k][11:8];
-            wire [3:0] s3 = sel[k][15:12];
-            wire [3:0] idx = {src[s3], src[s2], src[s1], src[s0]};
-            assign f[k] = tt[k][idx];
+            wire [15:0] tt_k  = tab[32*k +: 16];
+            wire [15:0] sel_k = tab[32*k + 16 +: 16];
+            wire [3:0] idx = {src[sel_k[15:12]], src[sel_k[11:8]], src[sel_k[7:4]], src[sel_k[3:0]]};
+            assign f[k] = tt_k[idx];
             assign out[k] = c_reg[k] ? q[k] : f[k];
         end
     endgenerate
 
     integer i;
-    always @(posedge clk) begin
-        if (!rst_n) begin
-            for (i = 0; i < 8; i = i + 1) begin
-                tt[i]  <= 16'd0;
-                sel[i] <= 16'd0;
-            end
-        end else if (we && !addr[3]) begin
-            tt[addr[2:0]]  <= wdata[15:0];
-            sel[addr[2:0]] <= wdata[31:16];
-        end
-    end
-
     always @(posedge clk) begin
         if (!rst_n) begin
             c_reg  <= 8'd0;
@@ -89,7 +79,7 @@ module pe_lut8 (
 
     always @* begin
         if (!addr[3])
-            rdata = {sel[addr[2:0]], tt[addr[2:0]]};
+            rdata = tab[32*addr[2:0] +: 32];
         else
             rdata = {24'd0, c_pin[addr[2:0]], c_pen[addr[2:0]], c_tick[addr[2:0]], c_reg[addr[2:0]]};
     end

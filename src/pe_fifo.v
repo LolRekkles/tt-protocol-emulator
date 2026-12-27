@@ -15,8 +15,8 @@ module pe_fifo (
     output wire        empty
 );
 
-    reg [31:0] mem [0:3];
-    reg [1:0]  rp, wp;
+    reg  [1:0]  rp, wp;
+    wire [31:0] mem [0:3];
 
     assign full  = (level == 3'd4);
     assign empty = (level == 3'd0);
@@ -25,10 +25,18 @@ module pe_fifo (
     wire do_push = push && !full;
     wire do_pop  = pop && !empty;
 
-    always @(posedge clk) begin
-        if (do_push)
-            mem[wp] <= din;
-    end
+    // each entry has its own clock gate: it is clocked only when written
+    genvar i;
+    generate
+        for (i = 0; i < 4; i = i + 1) begin : g_ent
+            localparam [1:0] IDX = i;
+            wire g;
+            reg [31:0] r;
+            pe_icg u_g (.clk(clk), .en(do_push && wp == IDX), .gclk(g));
+            always @(posedge g) r <= din;
+            assign mem[i] = r;
+        end
+    endgenerate
 
     always @(posedge clk) begin
         if (!rst_n || clear) begin
