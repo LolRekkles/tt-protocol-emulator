@@ -6,7 +6,7 @@ import random
 from pathlib import Path
 
 import cocotb
-from cocotb.triggers import ClockCycles, RisingEdge
+from cocotb.triggers import ClockCycles, RisingEdge, with_timeout
 
 import drivers as drv
 import pe_isa as isa
@@ -313,8 +313,8 @@ async def ws2812_bits(dut):
             lows.append(l_)
     t = cocotb.start_soon(capture(48))
     for r, g, b in leds:
-        await c.push(3, drv.ws2812_word(r, g, b))
-    await t
+        await c.push(2, drv.ws2812_word(r, g, b))
+    await with_timeout(t, 2, "ms")  # fail fast instead of hanging
     bits = [1 if h > 30 else 0 for h in highs]
     exp = []
     for r, g, b in leds:
