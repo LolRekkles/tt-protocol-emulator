@@ -36,6 +36,11 @@ written from the protocol specifications, not from the RTL.
 * Full chip suite (20 tests) and top-level tests (4) pass on the final RTL.
 * Energy scenarios: 12 gate-level simulations (3 netlists × 4 scenarios), all
   passing their own data checks.
+* Layout (two engines, 25 ns clock): LVS clean, Magic DRC 0, routing DRC 0,
+  antenna 0; setup met at all three corners (slow 1.08 V / 125 °C: +0.83 ns)
+  and hold met (+0.13 ns). The top-level tests (4) pass on the final routed
+  netlist, and the Tiny Tapeout precheck passes, including KLayout DRC with
+  the SG13CMOS5L rules.
 
 ### Bugs the tests found
 
