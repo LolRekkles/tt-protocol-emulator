@@ -1,12 +1,12 @@
 | Scenario | ungated (µW) | icg_scm (µW) | gated (µW) | gated vs ungated | energy / byte (gated) |
 |---|---|---|---|---|---|
-| idle | 12544 | 1583 | 353 | 97% lower | — |
-| uart_rx_idle | 12474 | 1569 | 351 | 97% lower | — |
-| uart_rx | 12458 | 1587 | 413 | 97% lower | 35.7 nJ (ungated 1076.4 nJ) |
-| uart_tx | 12468 | 1563 | 405 | 97% lower | 35.2 nJ (ungated 1082.2 nJ) |
+| idle | 8566 | 1259 | 302 | 96% lower | — |
+| uart_rx_idle | 8496 | 1245 | 300 | 96% lower | — |
+| uart_rx | 8480 | 1264 | 362 | 96% lower | 31.3 nJ (ungated 732.7 nJ) |
+| uart_tx | 8490 | 1241 | 354 | 96% lower | 30.8 nJ (ungated 736.9 nJ) |
 
 | Design | Synthesised cell area (µm²) |
 |---|---|
-| ungated | 527,774 |
-| icg_scm | 418,022 |
-| gated | 419,673 |
+| ungated | 357,812 |
+| icg_scm | 288,894 |
+| gated | 284,897 |

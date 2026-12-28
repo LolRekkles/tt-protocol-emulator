@@ -266,7 +266,7 @@ async def i2c_400khz_with_clock_stretching(dut):
     assert tgt.errors == [], tgt.errors
     # (rise-to-rise right after a stretch is shorter by design: the controller sees SCL
     #  high mid-tick; t_HIGH/t_LOW minimums are still checked by the target model)
-    st = await c.status(2)
+    st = await c.status(1)
     assert not st & (1 << 20), "stretching within the timeout must not set the sticky timeout bit"
 
 
@@ -278,13 +278,13 @@ async def i2c_nack_and_stuck_bus_timeout(dut):
     periods = [b - a for a, b in zip(tgt.scl_rises, tgt.scl_rises[1:])]
     assert min(periods) == 21 * tick and 50e6 / min(periods) <= 400_000, f"bit period {min(periods)} clocks"
     assert tgt.errors == [], tgt.errors
-    assert not (await c.status(2)) & (1 << 20)
+    assert not (await c.status(1)) & (1 << 20)
     # a target holding SCL low forever: the controller must not hang
     c.bus.drive(1, 0)
     await c.push(1, drv.I2C_START)
     await c.push(1, drv.i2c_write(0xA0))
     await ClockCycles(dut.clk, 30_000)
-    assert (await c.status(2)) & (1 << 20), "stuck SCL must set the sticky timeout bit"
+    assert (await c.status(1)) & (1 << 20), "stuck SCL must set the sticky timeout bit"
     c.bus.drive(1, None)
 
 

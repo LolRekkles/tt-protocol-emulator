@@ -133,6 +133,21 @@ class Chip:
         self.bus = PinBus(dut)
         self.host = HostLink(dut, self.bus, spi_half_period)
         self.run_mask = 0
+        self.ne = self._engine_count(dut)
+
+    @staticmethod
+    def _engine_count(dut):
+        """NE parameter of the chip, or None when the netlist has no parameters (gate level)."""
+        for h in (dut, getattr(dut, "user_project", None)):
+            try:
+                return int(h.NE.value)
+            except (AttributeError, TypeError, ValueError):
+                continue
+        return None
+
+    def _check(self, e: int) -> None:
+        # Engines past NE read as zeros, which can make a wrong test pass silently.
+        assert self.ne is None or 0 <= e < self.ne, f"engine {e} does not exist (NE={self.ne})"
 
     async def reset(self):
         d = self.dut
@@ -147,9 +162,11 @@ class Chip:
 
     # --- engine helpers
     async def ewrite(self, e: int, off: int, v: int):
+        self._check(e)
         await self.host.write(isa.engine_addr(e, off), v)
 
     async def eread(self, e: int, off: int) -> int:
+        self._check(e)
         return await self.host.read(isa.engine_addr(e, off))
 
     async def load(self, e: int, image) -> None:
@@ -158,6 +175,8 @@ class Chip:
 
     async def start(self, engines: list[int]) -> None:
         """Restart and run the given engines on the same clock (others keep their state)."""
+        for e in engines:
+            self._check(e)
         mask = sum(1 << e for e in engines)
         self.run_mask |= mask
         await self.host.write(isa.G_CTRL, self.run_mask | mask << 8)

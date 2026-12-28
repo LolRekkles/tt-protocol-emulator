@@ -31,7 +31,7 @@ things.
 
 For each design it
 
-1. synthesises the 3-engine chip with yosys to IHP `sg13cmos5l` cells;
+1. synthesises the 2-engine chip with yosys to IHP `sg13cmos5l` cells;
 2. simulates the gate-level netlist with Icarus and the PDK cell models in four
    scenarios. Each scenario sets the chip up over the host link, then dumps a
    VCD of only a measured window with no host traffic. The scenarios check
@@ -46,43 +46,43 @@ the comparison conservative.
 
 ## Results
 
-Whole-chip average power at 50 MHz, typical corner, 3 engines on the die.
+Whole-chip average power at 50 MHz, typical corner, 2 engines on the die.
 Energy per byte is whole-chip energy divided by the bytes moved in the window, at
 115200 baud with one engine working and the others loaded or idle.
 
 | Scenario | ungated (µW) | icg_scm (µW) | gated (µW) | gated vs ungated | energy / byte (gated) |
 |---|---|---|---|---|---|
-| idle | 12544 | 1583 | 353 | 97% lower | — |
-| uart_rx_idle | 12474 | 1569 | 351 | 97% lower | — |
-| uart_rx | 12458 | 1587 | 413 | 97% lower | 35.7 nJ (ungated 1076.4 nJ) |
-| uart_tx | 12468 | 1563 | 405 | 97% lower | 35.2 nJ (ungated 1082.2 nJ) |
+| idle | 8566 | 1259 | 302 | 96% lower | — |
+| uart_rx_idle | 8496 | 1245 | 300 | 96% lower | — |
+| uart_rx | 8480 | 1264 | 362 | 96% lower | 31.3 nJ (ungated 732.7 nJ) |
+| uart_tx | 8490 | 1241 | 354 | 96% lower | 30.8 nJ (ungated 736.9 nJ) |
 
 | Design | Synthesised cell area (µm²) |
 |---|---|
-| ungated | 527,774 |
-| icg_scm | 418,022 |
-| gated | 419,673 |
+| ungated | 357,812 |
+| icg_scm | 288,894 |
+| gated | 284,897 |
 
 What the scenarios are:
 
 * **idle**: out of reset, nothing loaded or running.
 * **uart_rx_idle**: engine 1 runs the UART receiver with sleep-on-WAIT, line idle.
   In the gated design the sleeping engine adds nothing measurable over idle
-  (351 vs 353 µW).
+  (300 vs 302 µW).
 * **uart_rx**: engine 1 receives three back-to-back bytes at 115200 baud.
 * **uart_tx**: engine 0 sends three bytes at 115200 baud from its FIFO.
 
 What the numbers say:
 
-* Without gating the chip burns about 12.5 mW whatever it does. Every one of its
+* Without gating the chip burns about 8.5 mW whatever it does. Every one of its
   thousands of flip-flops is clocked 50 million times a second. In this measurement
   (no wire parasitics) that flip-flop clocking is essentially all of its power.
-* Round 1 (engine clock gates and latch memories) cuts that by 87% and makes the
-  chip 21% smaller.
-* Round 2 (gating everything else that can be gated) takes another 78% off what
-  was left. The final design is **97% below the ungated one** in every scenario,
-  so a UART byte costs **about 36 nJ instead of about 1.08 µJ** (30x less), and the
-  chip is 20% smaller (420K vs 528K µm² of cells).
+* Round 1 (engine clock gates and latch memories) cuts that by 85% and makes the
+  chip 19% smaller.
+* Round 2 (gating everything else that can be gated) takes another 76% off what
+  was left. The final design is **96% below the ungated one** in every scenario,
+  so a UART byte costs **about 31 nJ instead of about 0.73 µJ** (23x less), and the
+  chip is 20% smaller (285K vs 358K µm² of cells).
 * What remains is mostly the always-on input synchronisers and the SPI host
   target, which must sample their pins every clock, plus leakage.
 
