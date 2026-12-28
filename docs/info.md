@@ -41,13 +41,15 @@ P8–P14 are `uo[0..6]` (outputs), P15–P19 are `ui[3..7]` (inputs).
    MISO ← `uo[7]`. Keep SCK at or below clk/8.
 2. Read register 0x0000: it must return `0x50450001`, and every frame's first
    MISO byte must be `0xA5`.
-3. Assemble a program, e.g. `python3 tools/pasm.py programs/uart_tx.pasm -o uart_tx.json`,
+3. Assemble a program for the 40 MHz project clock, e.g.
+   `python3 tools/pasm.py programs/uart_tx.pasm -D CLKDIV=174 -o uart_tx.json`
+   (the programs default to 50 MHz values; CLKDIV = f_clk / (2 × baud) for the UARTs),
    and send each `(address, value)` write it lists to engine 0 (page 1:
    address `0x0100 + offset`).
 4. Start the engine by writing `0x101` to CTRL (0x0003): run engine 0 and
    restart it.
 5. Push bytes into engine 0's TX FIFO (address 0x012B). They come out of `uo[0]`
-   as 115200-baud 8N1 at a 50 MHz clock. Read STATUS (0x012A) for FIFO levels.
+   as 8N1 at 114943 baud (-0.2%) with CLKDIV=174 at 40 MHz. Read STATUS (0x012A) for FIFO levels.
 
 The other example programs (UART receiver, SPI controller/target, I2C
 controller, WS2812, quadrature decoder) load the same way into any engine.

@@ -18,7 +18,8 @@
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
-  "CLOCK_PERIOD": 20,
+  "//": "25 ns (40 MHz) meets setup at the slow corner (1.08 V, 125 C); 20 ns missed it by 4.2 ns.",
+  "CLOCK_PERIOD": 25,
 
   "//": "SYNTH_STRATEGY - area-driven mapping. The default DELAY 4 strategy buffers the high-fanout",
   "//": "memory nets (write data, reset, PC mux select) with thousands of buffers and even I/O pad cells;",

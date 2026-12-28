@@ -38,6 +38,14 @@ A host (microcontroller or PC adapter) loads programs and moves data over a
 All 20 pins pass through a 2-flop synchroniser before an engine sees them, so
 input reads are two clocks late.
 
+## Clock
+
+The layout is timed at 25 ns (40 MHz) and meets setup and hold in every
+corner, including slow (1.08 V, 125 °C). The same design laid out at 20 ns met
+50 MHz at the typical corner (1.2 V, 25 °C) but missed it at the slow corner by
+4.2 ns, so 40 MHz is the guaranteed clock. The example programs' CLKDIV values
+are for 50 MHz; pass `-D CLKDIV=...` to `pasm.py` for other clocks.
+
 ## Host link (SPI mode 0, MSB first, SCK ≤ clk/8)
 
 | Frame | Bytes on MOSI | Bytes on MISO |

@@ -47,6 +47,7 @@ the comparison conservative.
 ## Results
 
 Whole-chip average power at 50 MHz, typical corner, 2 engines on the die.
+(The layout is signed off at 40 MHz; power scales roughly with clock rate.)
 Energy per byte is whole-chip energy divided by the bytes moved in the window, at
 115200 baud with one engine working and the others loaded or idle.
 
