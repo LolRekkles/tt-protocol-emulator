@@ -1,6 +1,7 @@
 # Protocol Emulator: programmer's reference
 
-The chip has four independent programmable I/O engines. Each engine runs a
+The chip has three independent programmable I/O engines (the RTL is
+parameterised up to four; four do not route in 8x4 tiles). Each engine runs a
 small program (up to 32 16-bit instructions) that drives and samples pins with
 clock-cycle timing, so serial protocols are firmware instead of fixed logic.
 A host (microcontroller or PC adapter) loads programs and moves data over a
@@ -11,19 +12,18 @@ A host (microcontroller or PC adapter) loads programs and moves data over a
                     │                          ▲
               ┌─────▼──────────────────────────┴───┐
               │ SPI target ─► frame decoder ─► register bus
-              └─────┬──────────┬──────────┬──────────┬─────┐
-                    │          │          │          │     │ global regs
-              ┌─────▼───┐┌─────▼───┐┌─────▼───┐┌─────▼───┐ │ (ID, run mask,
-              │engine 0 ││engine 1 ││engine 2 ││engine 3 │ │  events, pins)
-              │imem 32x16 (latch SCM)  TX/RX FIFO 4x32    │ │
-              │X Y ISR OSR  divider  8 x LUT4 helper      │ │
-              └────┬────┘└────┬────┘└────┬────┘└────┬────┘ │
-                   └──────────┴──── pin mux ┴──────────┘    │
-                         (highest engine owning a pin wins)
-                                    │
-                    2-flop synchroniser on every input
-                                    │
-         P0..P7 = uio[0..7] (in/out)  P8..P14 = uo[0..6] (out)  P15..P19 = ui[3..7] (in)
+              └─────┬──────────┬──────────┬────────┬───┘
+                    │          │          │        │ global regs (ID, run mask,
+              ┌─────▼───┐┌─────▼───┐┌─────▼───┐    │  events, pins)
+              │engine 0 ││engine 1 ││engine 2 │    │
+              │ imem 32x16 latch SCM, TX/RX FIFO 4x32
+              │ X Y ISR OSR, divider, 8 x LUT4 helper
+              └────┬────┘└────┬────┘└────┬────┘
+                   └──── pin mux ────────┘   (highest engine owning a pin wins)
+                              │
+              2-flop synchroniser on every input
+                              │
+   P0..P7 = uio[0..7] (in/out)   P8..P14 = uo[0..6] (out)   P15..P19 = ui[3..7] (in)
 ```
 
 ## Pins
@@ -56,7 +56,7 @@ host check that the link works. Address bits `[14:8]` are the page (0 = global,
 | 0x00 | ID | R | `0x50450001` |
 | 0x01 | SCRATCH | RW | free for link tests |
 | 0x02 | CAPS | R | `{VERSION=1, LUTs=8, FIFO depth=4, imem=32, engines}` |
-| 0x03 | CTRL | RW | write: [3:0] run mask, [11:8] restart pulse per engine; read: run mask |
+| 0x03 | CTRL | RW | write: [2:0] run mask, [10:8] restart pulse per engine; read: run mask |
 | 0x04 | ACTIVE | R | engines running and not asleep (the clock-gate status) |
 | 0x05 | EVENTS | RW | 8 shared flags; write [7:0] set, [15:8] clear; set wins |
 | 0x06 | PINS_IN | R | synchronised pin values |
