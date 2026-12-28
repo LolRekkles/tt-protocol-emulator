@@ -39,7 +39,7 @@ LIB = PDK / "libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.li
 CELLS = [PDK / "libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_stdcell.v"]
 CELLS += [p for p in [PDK / "libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_udp.v"] if p.exists()]
 TOP = "tt_um_lolrekkles_protoemu"
-NE = 3           # engines in every design (older commits default to 4)
+NE = 2           # engines in every design (older commits default to 4)
 FILES = ["project.v", "pe_spi_target.v", "pe_host.v", "pe_engine.v", "pe_fifo.v", "pe_lut8.v",
          "pe_icg.v", "pe_scm.v"]
 # design -> {file: commit} (None = working tree); files absent from a design are left out

@@ -217,20 +217,20 @@ async def i2c_setup(dut, clkdiv: int, d: int, stretch: int = 0, timeout: int | N
     img = prog("i2c_ctrl", **defines)
     if timeout is not None:
         img.timeout = timeout
-    await c.load(2, img)
+    await c.load(1, img)
     tick = clkdiv
     t_low, t_high = I2C_T[100 if clkdiv >= 20 else 400]
     tgt = I2cTarget(dut.clk, c.bus.level, c.bus.drive, sda=0, scl=1, addr=0x50, stretch_clks=stretch,
                     t_low_min=t_low, t_high_min=t_high)
     cocotb.start_soon(tgt.run())
-    await c.start([2])
+    await c.start([1])
     return c, tgt, tick
 
 
 async def i2c_txn(c: Chip, words: list[int], n_results: int) -> list[tuple[int, bool]]:
     for w in words:
-        await c.push(2, w)
-    return [drv.i2c_result(await c.pop(2, timeout_clks=20_000_000)) for _ in range(n_results)]
+        await c.push(1, w)
+    return [drv.i2c_result(await c.pop(1, timeout_clks=20_000_000)) for _ in range(n_results)]
 
 
 async def i2c_write_then_read(c: Chip, tgt: I2cTarget):
@@ -281,8 +281,8 @@ async def i2c_nack_and_stuck_bus_timeout(dut):
     assert not (await c.status(2)) & (1 << 20)
     # a target holding SCL low forever: the controller must not hang
     c.bus.drive(1, 0)
-    await c.push(2, drv.I2C_START)
-    await c.push(2, drv.i2c_write(0xA0))
+    await c.push(1, drv.I2C_START)
+    await c.push(1, drv.i2c_write(0xA0))
     await ClockCycles(dut.clk, 30_000)
     assert (await c.status(2)) & (1 << 20), "stuck SCL must set the sticky timeout bit"
     c.bus.drive(1, None)
@@ -292,8 +292,8 @@ async def i2c_nack_and_stuck_bus_timeout(dut):
 @cocotb.test()
 async def ws2812_bits(dut):
     c = await chip_up(dut)
-    await c.load(2, prog("ws2812"))
-    await c.start([2])
+    await c.load(1, prog("ws2812"))
+    await c.start([1])
     leds = [(0xFF, 0x00, 0x81), (0x12, 0x34, 0x56)]
     highs, lows = [], []
 
@@ -313,7 +313,7 @@ async def ws2812_bits(dut):
             lows.append(l_)
     t = cocotb.start_soon(capture(48))
     for r, g, b in leds:
-        await c.push(2, drv.ws2812_word(r, g, b))
+        await c.push(1, drv.ws2812_word(r, g, b))
     await with_timeout(t, 2, "ms")  # fail fast instead of hanging
     bits = [1 if h > 30 else 0 for h in highs]
     exp = []
@@ -481,7 +481,7 @@ async def host_driver_runs_uart_tx(dut):
     t = cocotb.start_soon(rx())
 
     def host_side():
-        assert chip.check() == 3
+        assert chip.check() == 2
         chip.load(0, image)
         chip.start([0])
         for b in data:

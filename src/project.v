@@ -10,7 +10,7 @@
 /* verilator lint_off DECLFILENAME */  // project.v is the Tiny Tapeout template name for the top module
 
 module tt_um_lolrekkles_protoemu #(
-    parameter integer NE = 3          // number of engines (1..4); 4 does not route in 8x4 tiles
+    parameter integer NE = 2          // number of engines (1..4); 3 and 4 overflow Metal3 in 8x4 tiles
 ) (
     input  wire [7:0] ui_in,    // Dedicated inputs
     output wire [7:0] uo_out,   // Dedicated outputs
