@@ -36,11 +36,15 @@ written from the protocol specifications, not from the RTL.
 * Full chip suite (20 tests) and top-level tests (4) pass on the final RTL.
 * Energy scenarios: 12 gate-level simulations (3 netlists × 4 scenarios), all
   passing their own data checks.
-* Layout (two engines, 25 ns clock): LVS clean, Magic DRC 0, routing DRC 0,
-  antenna 0; setup met at all three corners (slow 1.08 V / 125 °C: +0.83 ns)
-  and hold met (+0.13 ns). The top-level tests (4) pass on the final routed
-  netlist, and the Tiny Tapeout precheck passes, including KLayout DRC with
-  the SG13CMOS5L rules.
+* Layout (two engines, 30 ns clock), official GitHub build: the flow
+  completes with setup and hold met in all three corners (slow 1.08 V /
+  125 °C reaches 36.7 MHz against the 33.3 MHz target), the gate-level tests
+  pass on the routed netlist, and the Tiny Tapeout precheck passes, including
+  KLayout DRC with the SG13CMOS5L rules.
+* An earlier local build at 25 ns passed everything (LVS, Magic DRC, timing,
+  precheck), but the GitHub build at 25 ns, which uses a newer IHP PDK,
+  missed setup at the slow corner (37.3 MHz achievable). That is why the
+  clock target is 30 ns.
 
 ### Bugs the tests found
 
