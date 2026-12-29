@@ -86,6 +86,9 @@ class EngineModel:
         self.q = [0] * 8
         # state
         self.pc = 0
+        # one-clock fetch bubble after a computed jump (OUT PC / MOV PC): the
+        # fetch register reloads from the new PC and nothing executes that clock
+        self.bubble = 0
         self.x = self.y = self.isr = self.osr = 0
         self.isr_cnt, self.osr_cnt = 0, 32
         self.dly = self.divc = self.tmoc = 0
@@ -180,6 +183,7 @@ class EngineModel:
 
         # --- execute (combinational) ---
         stall = False
+        computed = False
         pc_adv = self.wrap_bot if self.pc == self.wrap_top else (self.pc + 1) & 31
         pc_n, x_n, y_n, isr_n, osr_n = pc_adv, self.x, self.y, self.isr, self.osr
         isr_cnt_n, osr_cnt_n = self.isr_cnt, self.osr_cnt
@@ -266,6 +270,7 @@ class EngineModel:
                     poe_n = win_write(self.poe, od, self.out_base, min(nbits, self.out_cnt))
                 elif d == 5:
                     pc_n = od & 31
+                    computed = True
                 elif d == 6:
                     isr_n, isr_cnt_n = od, nbits
         elif op == 4:  # PUSH / PULL
@@ -307,6 +312,7 @@ class EngineModel:
                 tmo_wr, tmo_wr_v = True, mv & 0xFFFF
             elif d == 5:
                 pc_n = mv & 31
+                computed = True
             elif d == 6:
                 isr_n, isr_cnt_n = mv, 0
             else:
@@ -356,7 +362,7 @@ class EngineModel:
                 poe_n = self.poe
 
         wake = bool(self.sleeping and op == 1 and wait_ok)
-        exec_ = (tick and self.dly == 0) or wake
+        exec_ = ((tick and self.dly == 0) or wake) and not self.bubble
         self.ev_set = evs if exec_ else 0
         self.ev_clr = evc if exec_ else 0
 
@@ -396,6 +402,7 @@ class EngineModel:
         for off, v in writes:
             self._apply_host_write(off, v)
 
+        bubble_n = int(bool(exec_ and computed and not stall and not restart and not self.bubble))
         if restart:
             self.pc, self.x, self.y, self.isr, self.osr = self.start_pc, 0, 0, 0, 0
             self.isr_cnt, self.osr_cnt, self.dly, self.tmoc = 0, 32, 0, 0
@@ -417,6 +424,7 @@ class EngineModel:
         if not run:
             self.sleeping = 0
         self.divc = divc_n
+        self.bubble = bubble_n
 
     def _apply_host_write(self, off: int, v: int) -> None:
         if off < 0x20:

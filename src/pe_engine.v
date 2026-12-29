@@ -49,6 +49,8 @@ module pe_engine (
 
     // ------------------------------------------------------------------- state
     reg [4:0]  pc;
+    reg [15:0] ir;         // fetch register: always imem[pc] when ir_valid
+    reg        ir_valid;   // low for one clock after a computed jump (OUT/MOV PC)
     reg [31:0] x, y, isr, osr;
     reg [5:0]  isr_cnt, osr_cnt;
     reg [4:0]  dly;
@@ -114,7 +116,10 @@ module pe_engine (
     assign pin_oe  = poe;
 
     // ------------------------------------------------------------- decoding
-    wire [15:0] ins = imem_q[{pc, 4'b0000} +: 16];
+    // The instruction comes from the fetch register, so the memory read is not
+    // in series with execute. See "fetch" below for how ir is kept equal to
+    // imem[pc].
+    wire [15:0] ins = ir;
     wire [2:0]  op  = ins[15:13];
     wire [4:0]  ds  = ins[12:8];
     wire [1:0]  sc  = (side_cnt == 2'd3) ? 2'd2 : side_cnt;
@@ -216,6 +221,10 @@ module pe_engine (
 
     wire [4:0] pc_adv = (pc == wrap_top) ? wrap_bot : pc + 5'd1;
 
+    // where the next PC comes from, which tells the fetch register what to load
+    localparam [1:0] PS_ADV = 2'd0, PS_JMP = 2'd1, PS_COMP = 2'd2, PS_HOLD = 2'd3;
+    reg [1:0]  pc_sel;
+
     reg [31:0] src_v, mov_v, shf, odata, osrc;
     reg [5:0]  csum, ocnt;
     reg        jcond, refill;
@@ -223,6 +232,7 @@ module pe_engine (
     always @* begin
         stall      = 1'b0;
         pc_n       = pc_adv;
+        pc_sel     = PS_ADV;
         x_n        = x;
         y_n        = y;
         isr_n      = isr;
@@ -270,7 +280,7 @@ module pe_engine (
                     3'd6: jcond = (osr_cnt < pull_thr);
                     default: jcond = tmo_flag;
                 endcase
-                if (jcond) pc_n = ins[4:0];
+                if (jcond) begin pc_n = ins[4:0]; pc_sel = PS_JMP; end
             end
 
             // WAIT pol, src, idx  (ends early on timeout)
@@ -342,7 +352,7 @@ module pe_engine (
                         3'd1: x_n = odata;
                         3'd2: y_n = odata;
                         3'd4: begin pw_en = 1'b1; pw_dirs = 1'b1; pw_data = odata[19:0]; pw_n = min6(nbits, out_cnt); end
-                        3'd5: pc_n = odata[4:0];
+                        3'd5: begin pc_n = odata[4:0]; pc_sel = PS_COMP; end
                         3'd6: begin isr_n = odata; isr_cnt_n = nbits; end
                         default: ;
                     endcase
@@ -401,7 +411,7 @@ module pe_engine (
                     3'd2: y_n = mov_v;
                     3'd3: begin pw_en = 1'b1; pw_dirs = 1'b1; pw_data = mov_v[19:0]; pw_n = out_cnt; end
                     3'd4: begin tmo_wr = 1'b1; tmo_wr_v = mov_v[15:0]; end
-                    3'd5: pc_n = mov_v[4:0];
+                    3'd5: begin pc_n = mov_v[4:0]; pc_sel = PS_COMP; end
                     3'd6: begin isr_n = mov_v; isr_cnt_n = 6'd0; end
                     default: begin osr_n = mov_v; osr_cnt_n = 6'd0; end
                 endcase
@@ -444,7 +454,7 @@ module pe_engine (
 
         // a stalled instruction only applies side-set and bookkeeping
         if (stall) begin
-            pc_n = pc; x_n = x; y_n = y; isr_n = isr; osr_n = osr;
+            pc_n = pc; pc_sel = PS_HOLD; x_n = x; y_n = y; isr_n = isr; osr_n = osr;
             isr_cnt_n = isr_cnt; osr_cnt_n = osr_cnt;
             tx_pop = 1'b0; rx_push = 1'b0; tmo_wr = 1'b0;
         end
@@ -467,9 +477,26 @@ module pe_engine (
         end
     end
 
-    // exec: normal tick with no delay pending, or the wake clock of a sleeping WAIT
+    // exec: normal tick with no delay pending, or the wake clock of a sleeping WAIT,
+    // except in the one-clock fetch bubble after a computed jump
     wire wake = sleeping && is_wait && wait_ok;
-    assign exec = (tick && dly == 5'd0) || wake;
+    assign exec = ((tick && dly == 5'd0) || wake) && ir_valid;
+
+    // ------------------------------------------------------------------ fetch
+    // Two read ports prefetch both possible next instructions while the current
+    // one executes: the next sequential one (port A, at pc_adv) and the jump
+    // target (port B, at ir[4:0]). Port B also serves restart (start_pc) and the
+    // refetch after a computed jump (pc). A host write to the word being fetched
+    // is forwarded, so the fetch register sees it on the same clock as the
+    // memory does.
+    wire        imem_we = we && addr[7:5] == 3'd0;
+    wire [4:0]  fa_addr = pc_adv;
+    wire [4:0]  fb_addr = restart ? start_pc : (ir_valid ? ir[4:0] : pc);
+    wire [15:0] fa_q    = imem_q[{fa_addr, 4'b0000} +: 16];
+    wire [15:0] fb_q    = imem_q[{fb_addr, 4'b0000} +: 16];
+    wire [15:0] fa      = (imem_we && addr[4:0] == fa_addr) ? wdata[15:0] : fa_q;
+    wire [15:0] fb      = (imem_we && addr[4:0] == fb_addr) ? wdata[15:0] : fb_q;
+    wire [15:0] fh      = (imem_we && addr[4:0] == pc)      ? wdata[15:0] : ir;
 
     // gate side effects that leave the engine
     assign ev_set = exec ? evs : 8'd0;
@@ -506,7 +533,7 @@ module pe_engine (
 
     // Everything else is clocked only on cycles where it can change: reset,
     // a host write, a restart, an executed instruction or a delay tick.
-    wire core_en = !rst_n || we || restart || exec || (tick && dly != 5'd0);
+    wire core_en = !rst_n || we || restart || exec || (tick && dly != 5'd0) || !ir_valid;
     wire gclk;
     pe_icg u_cg (.clk(clk), .en(core_en), .gclk(gclk));
 
@@ -535,6 +562,8 @@ module pe_engine (
             mask        <= 20'd0;
             tmo_limit   <= 16'd0;
             pc          <= 5'd0;
+            ir          <= 16'd0;   // the memory resets to zero too
+            ir_valid    <= 1'b1;
             x           <= 32'd0;
             y           <= 32'd0;
             isr         <= 32'd0;
@@ -588,6 +617,22 @@ module pe_engine (
                     8'h2E: poe       <= wdata[19:0];
                     default: ;
                 endcase
+            end
+
+            // fetch register (its own chain: the delay countdown below still
+            // runs during a fetch bubble)
+            if (restart || !ir_valid) begin
+                ir       <= fb;
+                ir_valid <= 1'b1;
+            end else if (exec) begin
+                case (pc_sel)
+                    PS_ADV:  ir <= fa;
+                    PS_JMP:  ir <= fb;
+                    PS_HOLD: ir <= fh;
+                    default: ir_valid <= 1'b0;   // computed jump: refetch next clock
+                endcase
+            end else begin
+                ir <= fh;
             end
 
             if (restart) begin

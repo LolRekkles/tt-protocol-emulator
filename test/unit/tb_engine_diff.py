@@ -2,7 +2,7 @@
 
 Each case loads a random program and random configuration (clock divider,
 windows, shift control, side-set, timeout, sleep, LUTs), then runs it with
-random pin inputs, random event flags and random host FIFO traffic. After every
+random pin inputs, random event flags, random host FIFO traffic and instruction rewrites while running. After every
 clock the architectural state (PC, X, Y, ISR, OSR, shift counts, delay, pins,
 pin directions, timeout flag, sleep, FIFO levels) and the outputs (pins with
 LUT override, event set/clear, RX FIFO read data) must match the model.
@@ -97,7 +97,7 @@ class Bench:
         rtl_pins = int(d.pin_out.value)
         rtl_evs, rtl_evc = int(d.ev_set.value), int(d.ev_clr.value)
         rtl_rd = int(d.rdata.value) if pop else None
-        pre = (m.pc, m.imem[m.pc], m.state(), m.cfg_div, m.divc, m.autopull, m.pull_th, m.out_right, m.txf.level)
+        pre = (m.pc, m.imem[m.pc], m.state(), m.cfg_div, m.divc, m.autopull, m.pull_th, m.out_right, m.txf.level, m.bubble)
         exp_pins = m.pin_out(pins)
         exp_rd = m.host_pop() if pop else None
         m.clock(pins_in=pins, ev_flags=ev, run=run, restart=restart)
@@ -110,7 +110,7 @@ class Bench:
         st = m.state()
         for f in FIELDS:
             rv = int(getattr(d, f).value)
-            assert rv == st[f], f"{f}: rtl={rv:#x} model={st[f]:#x} pre(pc,ins,state,div,divc,autopull,pull_th,out_right,txlvl)={pre}"
+            assert rv == st[f], f"{f}: rtl={rv:#x} model={st[f]:#x} pre(pc,ins,state,div,divc,autopull,pull_th,out_right,txlvl,bubble)={pre}"
         assert int(d.u_txf.level.value) == st["tx_level"], "tx fifo level"
         assert int(d.u_rxf.level.value) == st["rx_level"], "rx fifo level"
         await FallingEdge(d.clk)
@@ -140,7 +140,7 @@ async def random_programs_match_model(dut):
         pins = rng.getrandbits(20)
         ev = 0
         toggle = rng.choice([0.02, 0.1, 0.4])
-        for _ in range(cycles):
+        for cyc in range(cycles):
             for _ in range(rng.choice([0, 0, 0, 1, 3])):
                 if rng.random() < toggle:
                     pins ^= 1 << rng.randrange(20)
@@ -150,12 +150,16 @@ async def random_programs_match_model(dut):
             write = (isa.E_TXFIFO, rng.getrandbits(32)) if r < 0.05 else None
             if 0.1 <= r < 0.11:
                 write = (isa.E_STATUS, 0)
+            if 0.11 <= r < 0.13:   # rewrite an instruction while the program runs
+                m = b.m           # aim at the words the fetch logic is about to read
+                a = rng.choice([rng.randrange(32), m.pc, (m.pc + 1) & 31, m.imem[m.pc] & 31, m.start_pc])
+                write = (isa.E_IMEM + a, rand_instr(rng))
             pop = 0.05 <= r < 0.1
             restart = 1 if rng.random() < 0.003 else 0
             run = 0 if rng.random() < 0.02 else 1
             try:
                 await b.cycle(run=run, restart=restart, pins=pins, ev=ev, write=write, pop=pop)
             except AssertionError as e:
-                raise AssertionError(f"case {case} (seed {seed}) cycle {_}: {e}; program={[hex(p) for p in prog]}") from None
+                raise AssertionError(f"case {case} (seed {seed}) cycle {cyc}: {e}; program={[hex(p) for p in prog]}") from None
             total += 1
     dut._log.info(f"{cases} random programs, {total} compared cycles, seed {seed}: all match")
