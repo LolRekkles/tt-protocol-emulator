@@ -6,5 +6,6 @@ CHIP_SRC = ["project.v", "pe_spi_target.v", "pe_host.v", "pe_fifo.v", "pe_lut8.v
 
 
 def test_chip_programs():
-    run_unit("tt_um_lolrekkles_protoemu", CHIP_SRC, "tb_chip", tag="_chip",
-             testcase=os.environ.get("CHIP_TEST") or None)
+    # CHIP_TEST=<name> runs one test, in its own build directory (safe to run in parallel)
+    one = os.environ.get("CHIP_TEST") or None
+    run_unit("tt_um_lolrekkles_protoemu", CHIP_SRC, "tb_chip", tag=f"_chip_{one}" if one else "_chip", testcase=one)

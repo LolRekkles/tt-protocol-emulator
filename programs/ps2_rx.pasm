@@ -2,7 +2,7 @@
 ; (open collector, pull-ups on the board) and the host reads DATA on every
 ; falling edge of CLK: start (0), 8 data bits LSB first, odd parity, stop (1).
 ;   CLK = P5 (uio[5]), DATA = P6 (uio[6]); this program never drives them.
-; Tick = CLKDIV clocks (5 us at 50 MHz). DATA is sampled one tick after the
+; Tick = CLKDIV clocks (5 us: 250 at 50 MHz, 167 at 33.3 MHz). DATA is sampled one tick after the
 ; falling edge, well inside the device's 30-50 us clock-low time.
 ; Between frames the engine sleeps (its clock is off) until CLK falls. Inside a
 ; frame every WAIT has a 30-tick (150 us) timeout: a frame that stops halfway is

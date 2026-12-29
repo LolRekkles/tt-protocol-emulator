@@ -1,8 +1,10 @@
 ; CAN transmitter with bitwise arbitration (classic CAN 2.0A), for a CAN transceiver.
 ;   TXD = P10 (uo[2]), RXD = P17 (ui[5]); dominant = 0, recessive = 1
 ; 10 ticks per bit, sampled at 70%: bit rate = f_clk / (10 * CLKDIV)
-; (500 kbit/s at 50 MHz with CLKDIV 10). The host builds the frame (stuffing,
-; CRC-15) with drivers.can_frame; the engine sends it bit by bit.
+; (500 kbit/s at 50 MHz with CLKDIV 10, or at 30 MHz with CLKDIV 6; 33.3 MHz has no
+; whole divider for the standard CAN rates, so run the chip at 30 MHz for CAN).
+; The host builds the frame (stuffing, CRC-15) with drivers.can_frame; the engine
+; sends it bit by bit.
 ; LUT 0 compares the bit being sent with the bus at the sample point. For the
 ; "checked" bits (SOF to the CRC delimiter) a mismatch stops the frame at once
 ; and releases the bus: a lost arbitration (we sent recessive, another node

@@ -1,6 +1,7 @@
 ; 1-Wire master, standard speed (open drain on one pin, external pull-up).
 ;   DQ = P4 (uio[4])
-; The engine ticks once a microsecond: CLKDIV = f_clk in MHz (50 at 50 MHz).
+; The engine ticks once a microsecond: CLKDIV = f_clk in MHz, rounded UP (50 at
+; 50 MHz, 34 at 33.3 MHz; with 33 the reset pulse would be under the 480 us minimum).
 ; The line is only ever pulled low (pin direction = output, value 0) or released.
 ; Host protocol (drivers.onewire_*): one word per command.
 ;   0x0000_0001        reset: 482 us low, sample the presence pulse 70 us after

@@ -45,7 +45,9 @@ P8–P14 are `uo[0..6]` (outputs), P15–P19 are `ui[3..7]` (inputs).
    MISO byte must be `0xA5`.
 3. Assemble a program for the 33.3 MHz project clock, e.g.
    `python3 tools/pasm.py programs/uart_tx.pasm -D CLKDIV=145 -o uart_tx.json`
-   (the programs default to 50 MHz values; CLKDIV = f_clk / (2 × baud) for the UARTs),
+   (the programs default to 50 MHz values; CLKDIV = f_clk / (2 × baud) for UART TX and
+   f_clk / (8 × baud) for UART RX; `docs/reference.md` lists the 33.3 MHz values for
+   every program, and CAN needs a 30 MHz clock),
    and send each `(address, value)` write it lists to engine 0 (page 1:
    address `0x0100 + offset`).
 4. Start the engine by writing `0x101` to CTRL (0x0003): run engine 0 and

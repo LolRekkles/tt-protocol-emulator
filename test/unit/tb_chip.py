@@ -98,13 +98,13 @@ async def uart_tx_1mbaud(dut):
     await uart_tx_case(dut, c, 25, [random.Random(3).randrange(256) for _ in range(12)])
 
 
-async def uart_rx_case(dut, c: Chip, name: str, clkdiv: int, data: list[int]):
+async def uart_rx_case(dut, c: Chip, name: str, clkdiv: int, data: list[int], cpb: int | None = None):
     img = prog(name, CLKDIV=clkdiv)
     await c.load(1, img)
     await c.start([1])
     c.bus.drive(15, 1)
     await ClockCycles(dut.clk, 50)
-    cpb = 8 * clkdiv
+    cpb = cpb or 8 * clkdiv
     got = []
     for b in data:
         await uart_send(dut.clk, lambda v: c.bus.drive(15, v), cpb, b)
@@ -116,6 +116,13 @@ async def uart_rx_case(dut, c: Chip, name: str, clkdiv: int, data: list[int]):
 async def uart_rx_115200(dut):
     c = await chip_up(dut)
     await uart_rx_case(dut, c, "uart_rx", 54, [0x55, 0xA5, 0x00, 0xFF, 0x0F, 0xC3])
+
+
+@cocotb.test()
+async def uart_rx_115200_at_33mhz(dut):
+    """At 33.3 MHz a 115200 baud bit is 289 clocks; the receiver runs at 8 x 36 = 288."""
+    c = await chip_up(dut)
+    await uart_rx_case(dut, c, "uart_rx", 36, [0x55, 0xA5, 0x00, 0xFF, 0x0F, 0xC3], cpb=289)
 
 
 @cocotb.test()
@@ -539,6 +546,15 @@ async def jtag_idcode_and_bypass(dut):
     assert tdo[3:11] == [0] + pattern[:-1], f"bypass TDO {tdo[3:11]}"
     assert tap.state == "RTI", tap.state
 
+    # scans that exactly fill their TX words (16 cycles each) and RX words (32), back to back
+    for cycles in (16, 32, 64, 33, 32):
+        n = cycles - 6                          # path: 3 cycles in, n shifts, 2 out, 1 idle
+        pattern = [random.getrandbits(1) for _ in range(n)]
+        tms = [1, 0, 0] + [0] * (n - 1) + [1] + [1, 0, 0]
+        tdo = await jtag_scan(c, 2, tms, [0, 0, 0] + pattern + [0, 0, 0])
+        assert len(tms) == cycles and tdo[3:3 + n] == [0] + pattern[:-1], (cycles, tdo)
+        assert tap.state == "RTI", (cycles, tap.state)
+
 
 # ----------------------------------------------------------------------- SWD
 async def swd_drive(c: Chip, e: int, bits: list[int]) -> None:
@@ -601,14 +617,19 @@ async def swd_read_idcode_and_power_up(dut):
     assert await swd_transfer(c, 1, 0, 1, 0x0) == (drv.SWD_ACK_OK, dpidr)
     assert tgt.line_resets == 2
 
+    # phases that exactly fill their words: drive 32 idle cycles, sample 32 and 64
+    await swd_drive(c, 1, [0] * 32)
+    for cycles in (32, 64):
+        assert await swd_sample(c, 1, cycles) == [1] * cycles, "released line reads as the pull-up"
+        await swd_drive(c, 1, drv.swd_line_reset())
+        assert await swd_transfer(c, 1, 0, 1, 0x0) == (drv.SWD_ACK_OK, dpidr), cycles
+
 
 # -------------------------------------------------------------------- 1-Wire
-@cocotb.test()
-async def onewire_presence_rom_and_temperature(dut):
-    """1-Wire master on engine 0: presence, READ ROM, SKIP ROM + READ SCRATCHPAD, slot timing."""
+async def onewire_case(dut, clkdiv: int, clk_per_us: float):
     c = await chip_up(dut)
     c.bus.set_pull(4, 1)
-    await c.load(0, prog("onewire"))       # CLKDIV 50: 1 us ticks at the bench's 50 MHz
+    await c.load(0, prog("onewire", CLKDIV=clkdiv))
     await c.start([0])
 
     async def reset() -> bool:
@@ -620,7 +641,7 @@ async def onewire_presence_rom_and_temperature(dut):
         return drv.onewire_byte(await c.pop(0))
 
     assert not await reset(), "presence reported with no device on the bus"
-    dev = OneWireDevice(dut.clk, c.bus.level, c.bus.drive, pin=4, clk_per_us=50,
+    dev = OneWireDevice(dut.clk, c.bus.level, c.bus.drive, pin=4, clk_per_us=clk_per_us,
                         serial=bytes([0x9A, 0x3C, 0x51, 0x08, 0x00, 0x00]), temp_raw=0x0191)
     cocotb.start_soon(dev.run())
 
@@ -645,15 +666,25 @@ async def onewire_presence_rom_and_temperature(dut):
     assert long_ and all(60 <= w <= 120 for w in long_), f"write-0 pulses {sorted(set(long_))} us"
 
 
-# ---------------------------------------------------------------------- PS/2
 @cocotb.test()
-async def ps2_keyboard_frames_parity_and_resync(dut):
-    """PS/2 receiver on engine 1: scancodes, a parity error, and a frame cut short."""
+async def onewire_presence_rom_and_temperature(dut):
+    """1-Wire master on engine 0: presence, READ ROM, SKIP ROM + READ SCRATCHPAD, slot timing."""
+    await onewire_case(dut, 50, 50)
+
+
+@cocotb.test()
+async def onewire_at_33mhz(dut):
+    """The same at the chip's 33.3 MHz clock, where a tick is 1.02 us (CLKDIV 34)."""
+    await onewire_case(dut, 34, 100 / 3)
+
+
+# ---------------------------------------------------------------------- PS/2
+async def ps2_case(dut, clkdiv: int, clk_per_us: float):
     c = await chip_up(dut)
     for p in (5, 6):
         c.bus.set_pull(p, 1)
-    kbd = Ps2Device(dut.clk, c.bus.drive, clk_pin=5, data_pin=6, clk_per_us=50)
-    await c.load(1, prog("ps2_rx"))         # 5 us ticks at the bench's 50 MHz
+    kbd = Ps2Device(dut.clk, c.bus.drive, clk_pin=5, data_pin=6, clk_per_us=clk_per_us)
+    await c.load(1, prog("ps2_rx", CLKDIV=clkdiv))
     await c.start([1])
     await ClockCycles(dut.clk, 1000)
     assert (await c.status(1)) >> 19 & 1, "engine should sleep while the bus is idle"
@@ -674,14 +705,24 @@ async def ps2_keyboard_frames_parity_and_resync(dut):
     assert got[5] == (0x29, True), f"no resync after the cut-short frame: {got[5]}"
 
 
-# ----------------------------------------------------------------------- CAN
 @cocotb.test()
-async def can_ack_arbitration_and_retry(dut):
-    """CAN on engine 2 at 500 kbit/s: an ACKed frame, lost arbitration, retry, no ACK."""
+async def ps2_keyboard_frames_parity_and_resync(dut):
+    """PS/2 receiver on engine 1: scancodes, a parity error, and a frame cut short."""
+    await ps2_case(dut, 250, 50)
+
+
+@cocotb.test()
+async def ps2_at_33mhz(dut):
+    """The same at the chip's 33.3 MHz clock (CLKDIV 167)."""
+    await ps2_case(dut, 167, 100 / 3)
+
+
+# ----------------------------------------------------------------------- CAN
+async def can_case(dut, clkdiv: int, bit_clks: int):
     c = await chip_up(dut)
     bus = CanBus(dut.clk, c.bus.level, c.bus.drive, txd=10, rxd=17)
-    rx = CanNode(bus, bit_clks=100)          # 500 kbit/s at the bench's 50 MHz
-    await c.load(2, prog("can"))             # TXD is dominant until the program sets it:
+    rx = CanNode(bus, bit_clks=bit_clks)
+    await c.load(2, prog("can", CLKDIV=clkdiv))  # TXD is dominant until the program sets it:
     await c.start([2])                       # load before joining the bus (transceiver enable)
     cocotb.start_soon(bus.run())
     cocotb.start_soon(rx.run())
@@ -698,7 +739,7 @@ async def can_ack_arbitration_and_retry(dut):
     assert rx.received == [(0x123, bytes([0xA5, 0x5A]))], rx.received
 
     # another node starts a frame with a lower (higher-priority) ID in the same slot
-    other = CanNode(bus, bit_clks=100)
+    other = CanNode(bus, bit_clks=bit_clks)
     other.queue(0x120, bytes([0x01]))
     cocotb.start_soon(other.run())
     (acked, lost), chk = await send(0x123, bytes([0x11]))
@@ -719,6 +760,33 @@ async def can_ack_arbitration_and_retry(dut):
     (acked, lost), _ = await send(0x7FF, bytes())
     assert (acked, lost) == (False, None), (acked, lost)
     assert rx.errors == [] and other.errors == [], (rx.errors, other.errors)
+
+    # a frame of exactly 64 bits (two full FIFO words), then another frame: the
+    # second header must not be taken for more bits of the first
+    rx.ack = True
+    await ClockCycles(dut.clk, 2000)
+    chk, unchk = drv.can_frame(0x000, bytes([0x31, 0x32]))
+    assert (len(chk) + len(unchk)) % 32 == 0
+    for ident, data in ((0x000, bytes([0x31, 0x32])), (0x2AA, bytes([0x77]))):
+        (acked, lost), _ = await send(ident, data)
+        assert (acked, lost) == (True, None), (ident, acked, lost)
+        assert rx.received[-1] == (ident, data), rx.received
+        await ClockCycles(dut.clk, 2000)
+    assert rx.errors == [], rx.errors
+
+
+@cocotb.test()
+async def can_ack_arbitration_and_retry(dut):
+    """CAN on engine 2 at 500 kbit/s (50 MHz): an ACKed frame, lost arbitration, retry,
+    no ACK, and a frame that exactly fills its FIFO words."""
+    await can_case(dut, 10, 100)
+
+
+@cocotb.test()
+async def can_500k_from_a_30mhz_clock(dut):
+    """The same with the dividers for a 30 MHz chip clock: CLKDIV 6, 60 clocks per bit.
+    (33.3 MHz has no whole divider for the standard CAN rates.)"""
+    await can_case(dut, 6, 60)
 
 
 # ------------------------------------------------------- all three engines

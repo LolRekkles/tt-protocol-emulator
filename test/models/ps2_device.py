@@ -11,7 +11,7 @@ from cocotb.triggers import ClockCycles
 
 
 class Ps2Device:
-    def __init__(self, clk, drive, clk_pin: int, data_pin: int, clk_per_us: int):
+    def __init__(self, clk, drive, clk_pin: int, data_pin: int, clk_per_us: float):
         self.clk, self.drive = clk, drive
         self.p_clk, self.p_data = clk_pin, data_pin
         self.us = clk_per_us
@@ -24,10 +24,10 @@ class Ps2Device:
         bits = [0] + [(byte >> i) & 1 for i in range(8)] + [par ^ int(bad_parity), 1]
         for b in bits[:stop_after]:
             self._oc(self.p_data, b)
-            await ClockCycles(self.clk, 20 * self.us)       # DATA settles while CLK is high
+            await ClockCycles(self.clk, round(20 * self.us))       # DATA settles while CLK is high
             self._oc(self.p_clk, 0)
-            await ClockCycles(self.clk, 40 * self.us)
+            await ClockCycles(self.clk, round(40 * self.us))
             self._oc(self.p_clk, 1)
-            await ClockCycles(self.clk, 20 * self.us)
+            await ClockCycles(self.clk, round(20 * self.us))
         self._oc(self.p_data, 1)
-        await ClockCycles(self.clk, 300 * self.us)          # gap between frames
+        await ClockCycles(self.clk, round(300 * self.us))          # gap between frames

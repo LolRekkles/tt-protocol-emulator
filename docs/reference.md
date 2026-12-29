@@ -44,7 +44,19 @@ The layout is timed at 30 ns (33.3 MHz), the clock guaranteed in every corner
 including slow (1.08 V, 125 °C). Laid out at 25 ns, the official build reached
 37.3 MHz at the slow corner and 59 MHz at the typical corner (1.2 V, 25 °C), so
 the extra period is margin for layout variation. The example programs' CLKDIV values
-are for 50 MHz; pass `-D CLKDIV=...` to `pasm.py` for other clocks.
+are for 50 MHz; pass `-D CLKDIV=...` to `pasm.py` for other clocks. At 33.3 MHz:
+
+| Program | Defines at 33.3 MHz | Result |
+|---|---|---|
+| `uart_tx` | `CLKDIV=145` | 114943 baud (-0.2% from 115200) |
+| `uart_rx`, `uart_rx_filtered` | `CLKDIV=36` | 115741 baud (+0.5%) |
+| `i2c_ctrl`, 100 kHz | `CLKDIV=17 D=9` | 98 kHz |
+| `i2c_ctrl`, 400 kHz | `CLKDIV=4 D=10` | 397 kHz |
+| `ws2812` | `CLKDIV=4` | 1.2 us per bit, as at 50 MHz |
+| `onewire` | `CLKDIV=34` | 1.02 us ticks. 33 is too fast: the reset pulse would be 477 us, under the 480 us minimum |
+| `ps2_rx` | `CLKDIV=167` | 5 us ticks |
+| `spi_ctrl`, `jtag`, `swd` | same dividers as at 50 MHz | clock = f_clk / (4 x CLKDIV): a third slower than at 50 MHz |
+| `can` | none | no whole divider gives a standard CAN rate at 33.3 MHz. Run the chip at 30 MHz: `CLKDIV=6` is 500 kbit/s, 12 is 250, 24 is 125 |
 
 ## Host link (SPI mode 0, MSB first, SCK ≤ clk/8)
 

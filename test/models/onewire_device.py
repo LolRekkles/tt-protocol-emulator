@@ -30,7 +30,7 @@ def crc8(data: bytes) -> int:
 
 
 class OneWireDevice:
-    def __init__(self, clk, level, drive, pin: int, clk_per_us: int, serial: bytes, temp_raw: int):
+    def __init__(self, clk, level, drive, pin: int, clk_per_us: float, serial: bytes, temp_raw: int):
         self.clk, self.level, self.drive = clk, level, drive
         self.pin = pin
         self.us = clk_per_us
@@ -88,7 +88,7 @@ class OneWireDevice:
             line = self.level(self.pin)
             if prev and not line and hold_until is None:          # master's falling edge
                 fall = t
-                sample_at = t + 30 * self.us
+                sample_at = t + round(30 * self.us)
                 if self.state == "TX":
                     bit = self.tx_bits.pop(0)
                     if not self.tx_bits:
