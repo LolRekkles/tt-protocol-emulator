@@ -719,3 +719,45 @@ async def can_ack_arbitration_and_retry(dut):
     (acked, lost), _ = await send(0x7FF, bytes())
     assert (acked, lost) == (False, None), (acked, lost)
     assert rx.errors == [] and other.errors == [], (rx.errors, other.errors)
+
+
+# ------------------------------------------------------- all three engines
+@cocotb.test()
+async def three_engines_concurrently(dut):
+    """UART TX on engine 0, SPI mode 0 on engine 1 and a JTAG IDCODE scan on
+    engine 2, all started on the same clock and running at the same time."""
+    c = await chip_up(dut)
+    await c.load(0, prog("uart_tx", CLKDIV=25))
+    await c.load(1, prog("spi_ctrl", CPOL=0, CPHA=0, CLKDIV=3))
+    await c.load(2, prog("jtag"))
+    c.bus.drive(16, 0)
+    c.bus.set_pull(15, 1)
+    dev = SpiDevice(dut.clk, c.bus.level, c.bus.drive, sck=9, cs=10, mosi=11, miso=16, mode=0)
+    dev.reply = [0x11, 0x22, 0x33, 0x44]
+    cocotb.start_soon(dev.run())
+    idcode = 0x4BA0_0477
+    tap = JtagTap(dut.clk, c.bus.level, c.bus.drive, tck=12, tms=13, tdi=14, tdo=15, idcode=idcode)
+    cocotb.start_soon(tap.run())
+    await c.host.write(isa.G_CTRL, 0b111 | 0b111 << 8)
+    c.run_mask = 0b111
+    uart_data = [0xDE, 0xAD, 0xBE, 0xEF]
+    got = []
+
+    async def rx():
+        for _ in uart_data:
+            got.append(await uart_receive(dut.clk, uo_bit(dut, 0), 50, timeout_clks=20000))
+    t = cocotb.start_soon(rx())
+    for b in uart_data:
+        await c.ewrite(0, isa.E_TXFIFO, b)
+    tms = [int(b) for b in "11111" + "0100" + "0" * 31 + "1" + "10"]
+    for w in drv.jtag_words(tms, [0] * len(tms)):
+        await c.push(2, w)
+    for w in drv.spi_frame([0xCA, 0xFE, 0xBA, 0xBE]):
+        await c.push(1, w)
+    spi_rx = [drv.spi_rx_byte(await c.pop(1)) for _ in range(4)]
+    words = [await c.pop(2) for _ in range(drv.jtag_result_words(len(tms)))]
+    tdo = drv.jtag_tdo(words, len(tms))
+    await t
+    assert got == uart_data
+    assert dev.frames == [[0xCA, 0xFE, 0xBA, 0xBE]] and spi_rx == [0x11, 0x22, 0x33, 0x44]
+    assert sum(b << i for i, b in enumerate(tdo[9:41])) == idcode
