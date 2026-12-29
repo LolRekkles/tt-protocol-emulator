@@ -13,7 +13,7 @@
 
   "//": "PL_TARGET_DENSITY_PCT - You can increase this if Global Placement fails with error GPL-0302.",
   "//": "Users have reported that values up to 80 worked well for them.",
-  "//": "60: with three engines (45% utilisation) this was the only setting tried that met hold in every corner after routing; only Metal2-Metal4 are available for routing.",
+  "//": "60: with three engines, builds at 45 missed hold after routing; only Metal2-Metal4 are available for routing.",
   "PL_TARGET_DENSITY_PCT": 60,
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
@@ -36,8 +36,9 @@
   "SIGNOFF_SDC_FILE": "dir::protoemu.sdc",
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
-  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
-  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
+  "//": "0.3/0.4: with 0.1/0.05 three engines met hold by only 0.0001 ns (fast corner); now 0.37 ns.",
+  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.3,
+  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.4,
 
   "//": "RUN_LINTER, LINTER_INCLUDE_PDK_MODELS - Disabling the linter is not recommended!",
   "RUN_LINTER": 1,
