@@ -1,12 +1,12 @@
 ## How it works
 
-Protocol Emulator is two small programmable I/O engines on one chip. Each
+Protocol Emulator is three small programmable I/O engines on one chip. Each
 engine runs a program of up to 32 16-bit instructions that drives and samples
 pins with clock-cycle timing, so serial protocols (UART, SPI controller and
 target, I2C with clock stretching, WS2812 LEDs, quadrature decoders...) are
 firmware loaded at run time instead of fixed logic. Example programs also
 cover JTAG, Arm SWD, 1-Wire, PS/2 and a CAN transmitter with bitwise
-arbitration. The two engines run at the
+arbitration. The three engines run at the
 same time and independently, each with its own clock divider.
 
 Each engine has two 32-bit scratch registers (X, Y), input and output shift

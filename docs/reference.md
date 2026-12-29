@@ -1,7 +1,7 @@
 # Protocol Emulator: programmer's reference
 
-The chip has two independent programmable I/O engines (the RTL is
-parameterised up to four; three or more do not route in 8x4 tiles). Each engine runs a
+The chip has three independent programmable I/O engines (the RTL is
+parameterised from one to four engines). Each engine runs a
 small program (up to 32 16-bit instructions) that drives and samples pins with
 clock-cycle timing, so serial protocols are firmware instead of fixed logic.
 A host (microcontroller or PC adapter) loads programs and moves data over a
@@ -101,10 +101,6 @@ pin, 8–15 registered LUT outputs L0–L7.
 `[15:13]` opcode, `[12:8]` side-set bits (top) + delay (rest), `[7:0]` operands.
 Every instruction takes one tick plus its delay. An instruction that stalls
 (blocking PULL on an empty FIFO, WAIT not met) still applies its side-set.
-A computed jump (`out pc` or `mov pc`) leaves the fetch register empty for one
-clock while the target is read. That costs one extra clock only when the next
-instruction would otherwise run on the very next clock (CLKDIV = 1 and no
-delay); with a delay or a divider the gap is hidden. JMP has no such cost.
 
 | Op | Mnemonic | Operands |
 |---|---|---|

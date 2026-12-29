@@ -25,28 +25,38 @@ written from the protocol specifications, not from the RTL.
 | Random differential test | `pe_engine` RTL against `tools/pe_model.py`, compared **every clock**: PC, X, Y, ISR, OSR, shift counts, delay, pins, directions, timeout and sleep state, FIFO levels, event outputs, RX data. Random programs, configurations, pin inputs, events and host FIFO traffic | `test/unit/tb_engine_diff.py` |
 | Chip-level protocol tests (26) | full chip driven only through its pins; host link at slow and fast SCK; UART TX/RX at 115200 and 1 Mbaud, framing error, LUT glitch filter; SPI controller modes 0–3; SPI target; I2C at 100 and 400 kHz with clock stretching, NACK and stuck-bus timeout, with t_LOW/t_HIGH checked against the I2C spec minimums; WS2812 bit timing against the datasheet; quadrature decoding both directions; JTAG IDCODE and BYPASS scans; SWD DPIDR read, power-up request, parity error and line reset; 1-Wire reset/presence (and absence), READ ROM with CRC and a temperature read, with slot timing checked; PS/2 frames with a parity error and a cut-short frame; CAN with ACK, lost arbitration against another node, retry and no ACK; two and three engines at once; sleep until start bit; the board driver `host/protoemu.py` loading and running a program | `test/unit/tb_chip.py` |
 | Bus models | UART receiver and transmitter, SPI device (all 4 modes, checks CS/SCK idle levels), I2C target (address match, ACK/NACK, stretching, timing minimums), JTAG TAP (IEEE 1149.1 state machine), SWD debug port (ADIv5 request/ACK/parity, flags bus contention), DS18B20-like 1-Wire sensor (CRC-8), PS/2 keyboard (open-collector clock, odd parity), CAN bus (wired-AND with other nodes that arbitrate, destuff, check CRC-15 and ACK), written from the protocol specs | `test/models/` |
-| Top-level tests | host link, UART TX, SPI controller and UART RX, on RTL and on the gate-level netlist | `test/test.py` |
+| Top-level tests | host link, UART TX, SPI controller and UART RX, on RTL and on the gate-level netlist (three engines) | `test/test.py` |
 | Gate-level simulation | synthesised IHP netlists of both the gated and ungated designs run the power scenarios, which check their own UART data | `test/power/` |
 
 ### How much was run
 
-* Random differential test on the final RTL (with the fetch register):
-  **20,400 random programs**, 400 clocks each (seeds 301–308 × 2,550), with
-  random instruction-memory rewrites while the program runs, all matching the
-  model on every clock. The same count passed on the two earlier versions
-  (seeds 101–106, 201–204).
+* Random differential test on the final engine RTL: **20,400 random
+  programs**, 400 clocks each (seeds 201–204 × 5,100), all matching the model
+  on every clock. The same count (seeds 101–106) also passed on the first
+  clock-gated version. The engine module did not change when the chip went
+  from two engines to three.
 * Full chip suite (26 tests) and top-level tests (4) pass on the final RTL.
 * Energy scenarios: 12 gate-level simulations (3 netlists × 4 scenarios), all
   passing their own data checks.
-* Layout (two engines, 30 ns clock), official GitHub build: the flow
-  completes with setup and hold met in all three corners (slow 1.08 V /
-  125 °C reaches 36.7 MHz against the 33.3 MHz target), the gate-level tests
-  pass on the routed netlist, and the Tiny Tapeout precheck passes, including
-  KLayout DRC with the SG13CMOS5L rules.
-* An earlier local build at 25 ns passed everything (LVS, Magic DRC, timing,
-  precheck), but the GitHub build at 25 ns, which uses a newer IHP PDK,
-  missed setup at the slow corner (37.3 MHz achievable). That is why the
-  clock target is 30 ns.
+* Layout (three engines, 30 ns clock), GitHub build: the flow completes
+  with setup and hold met in all three corners (slow 1.08 V / 125 °C reaches
+  41.5 MHz against the 33.3 MHz target), LVS and Magic DRC are clean, the
+  gate-level tests pass on the routed netlist, and the Tiny Tapeout precheck
+  passes, including KLayout DRC with the SG13CMOS5L rules. 44.6% of the core
+  is standard cells.
+* Three engines needed timing-driven placement, timing repair after global
+  routing and a placement density of 60% (`src/config.json`). A
+  three-engine build without the repair settings reached only 31.3 MHz at
+  the slow corner. Of four GitHub builds with the
+  repair settings, the one at 60% density was the only one to meet hold in
+  every corner; the others met setup but missed hold after detailed routing.
+  A variant with a registered instruction fetch was also built and tested,
+  but the plain design at 60% density was faster (41.5 vs 37.5 MHz), so the
+  chip uses the plain design.
+* Two engines at 30 ns also passed every check in the official build (36.7
+  MHz at the slow corner). At 25 ns, a local build passed, but the GitHub
+  build, which uses a newer IHP PDK, missed setup at the slow corner. That is
+  why the clock target is 30 ns.
 
 ### Bugs the tests found
 
@@ -67,14 +77,6 @@ mistakes. The same was done for the second round of gates: masking one LUT
 from its state-flop gate enable failed within 1.2 µs (a pin mismatch), and
 dropping the "divider not zero" term from the divider's gate failed on cycle
 57 of the first case. Each original was restored and re-tested.
-
-The fetch register (added so three engines meet timing, see below) got the
-same treatment. Each of these broke the differential test: fetching the
-restart target from the wrong port (case 0), dropping the one-clock gap after
-a computed jump (case 1), and dropping the host-write forwarding into the held,
-next or jump-target instruction (cases 5, 49 and 2). The last one survived
-until the random rewrites were aimed at the words the fetch logic is about to
-read, which is why the test now aims them.
 
 Each new protocol test was also checked against a broken program: a JTAG
 program that drops TDO reads IDCODE 0; an SWD program that never releases

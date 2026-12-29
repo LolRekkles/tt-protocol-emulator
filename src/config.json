@@ -13,13 +13,14 @@
 
   "//": "PL_TARGET_DENSITY_PCT - You can increase this if Global Placement fails with error GPL-0302.",
   "//": "Users have reported that values up to 80 worked well for them.",
-  "//": "45: spread the ~38%-utilisation design evenly; only Metal2-Metal4 are available for routing.",
+  "//": "60: with three engines (45% utilisation) this was the only setting tried that met hold in every corner after routing; only Metal2-Metal4 are available for routing.",
   "PL_TARGET_DENSITY_PCT": 60,
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
   "//": "30 ns (33.3 MHz). At 25 ns the GitHub build (newer IHP PDK, 4 threads) reached only 37.3 MHz at the slow corner (1.08 V, 125 C).",
   "CLOCK_PERIOD": 30,
+  "//": "Three engines need timing-driven placement and timing repair after global routing to meet 30 ns.",
   "PL_TIMING_DRIVEN": 1,
   "RUN_POST_GRT_DESIGN_REPAIR": 1,
   "RUN_POST_GRT_RESIZER_TIMING": 1,
