@@ -101,6 +101,10 @@ pin, 8–15 registered LUT outputs L0–L7.
 `[15:13]` opcode, `[12:8]` side-set bits (top) + delay (rest), `[7:0]` operands.
 Every instruction takes one tick plus its delay. An instruction that stalls
 (blocking PULL on an empty FIFO, WAIT not met) still applies its side-set.
+A computed jump (`out pc` or `mov pc`) leaves the fetch register empty for one
+clock while the target is read. That costs one extra clock only when the next
+instruction would otherwise run on the very next clock (CLKDIV = 1 and no
+delay); with a delay or a divider the gap is hidden. JMP has no such cost.
 
 | Op | Mnemonic | Operands |
 |---|---|---|
@@ -158,3 +162,8 @@ engine (pin mask last, so the engine never drives pins with half a config).
 | `ws2812.pasm` | DIN P12 | WS2812 / NeoPixel LED strip |
 | `quadrature.pasm` | A P17, B P18 | quadrature decoder (LUT state machine), count in X |
 | `spi_target.pasm` | SCK P17, CS P18, MOSI P19, MISO P13 | SPI target (peripheral) |
+| `jtag.pasm` | TCK P12, TMS P13, TDI P14, TDO P15 | JTAG (IEEE 1149.1) scan of any length: host sends TMS/TDI pairs, gets TDO back |
+| `swd.pasm` | SWDIO P2, SWCLK P3 | Arm SWD: driven and read phases with turnaround; host builds requests and checks ACK/parity |
+| `onewire.pasm` | DQ P4 (pull-up) | 1-Wire: reset/presence and byte read/write slots at standard speed |
+| `ps2_rx.pasm` | CLK P5, DATA P6 (pull-ups) | PS/2 keyboard/mouse receiver, sleeps while idle, drops a cut-short frame on timeout |
+| `can.pasm` | TXD P10, RXD P17 (transceiver) | CAN 2.0A transmitter with bitwise arbitration: stops on lost arbitration or bit error, reads back the ACK |

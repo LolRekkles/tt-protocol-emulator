@@ -4,7 +4,9 @@ Protocol Emulator is two small programmable I/O engines on one chip. Each
 engine runs a program of up to 32 16-bit instructions that drives and samples
 pins with clock-cycle timing, so serial protocols (UART, SPI controller and
 target, I2C with clock stretching, WS2812 LEDs, quadrature decoders...) are
-firmware loaded at run time instead of fixed logic. The two engines run at the
+firmware loaded at run time instead of fixed logic. Example programs also
+cover JTAG, Arm SWD, 1-Wire, PS/2 and a CAN transmitter with bitwise
+arbitration. The two engines run at the
 same time and independently, each with its own clock divider.
 
 Each engine has two 32-bit scratch registers (X, Y), input and output shift
@@ -52,10 +54,13 @@ P8–P14 are `uo[0..6]` (outputs), P15–P19 are `ui[3..7]` (inputs).
    as 8N1 at 114943 baud (-0.2%) with CLKDIV=145 at 33.3 MHz. Read STATUS (0x012A) for FIFO levels.
 
 The other example programs (UART receiver, SPI controller/target, I2C
-controller, WS2812, quadrature decoder) load the same way into any engine.
+controller, JTAG, SWD, 1-Wire, PS/2, CAN, WS2812, quadrature decoder) load the
+same way into any engine.
 
 ## External hardware
 
 Whatever the program talks to: a USB-UART adapter for the UART programs,
-an SPI flash or sensor, an I2C EEPROM (with pull-ups on P0/P1), a WS2812 LED
-strip, or a rotary encoder.
+an SPI flash or sensor, an I2C EEPROM (with pull-ups on P0/P1), a JTAG or SWD
+target, a DS18B20 sensor (4.7 kΩ pull-up on P4), a PS/2 keyboard (a 5 V device:
+bidirectional level shifters on P5/P6), a CAN transceiver (TXD P10, RXD P17), a WS2812 LED strip,
+or a rotary encoder.
