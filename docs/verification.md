@@ -1,0 +1,91 @@
+# Verification, and how this design was made
+
+## How it was made (AI use)
+
+The project owner chose the architecture together with an AI assistant
+(Claude, by Anthropic): a multi-engine programmable I/O design with a SPI host
+link, sized for 8x4 tiles. The owner wrote the first part of the UART
+transmitter warm-up (`src/uart_tx.v`) while learning Verilog. With the
+deadline close, the owner then asked the assistant to build the rest. **The
+assistant wrote the RTL, assembler, Python model, example programs, bus
+models, tests, energy flow and these documents.** The owner set the goals,
+reviewed the results and owns the submission.
+
+Because of that, the verification below does not lean on one author's reading
+of one document. The RTL is checked against an independently structured
+cycle-level model, and the chip-level tests check pins against bus models
+written from the protocol specifications, not from the RTL.
+
+## What is checked
+
+| Check | What it covers | Where |
+|---|---|---|
+| Verilator `-Wall` lint | whole chip, no waivers except deliberate latches and the latches' async reset | `test.sh lint`; LibreLane linter |
+| Yosys `check` | no unintended latches, no multiple drivers (same check LibreLane runs) | LibreLane synthesis |
+| Random differential test | `pe_engine` RTL against `tools/pe_model.py`, compared **every clock**: PC, X, Y, ISR, OSR, shift counts, delay, pins, directions, timeout and sleep state, FIFO levels, event outputs, RX data. Random programs, configurations, pin inputs, events and host FIFO traffic | `test/unit/tb_engine_diff.py` |
+| Chip-level protocol tests (20) | full chip driven only through its pins; host link at slow and fast SCK; UART TX/RX at 115200 and 1 Mbaud, framing error, LUT glitch filter; SPI controller modes 0–3; SPI target; I2C at 100 and 400 kHz with clock stretching, NACK and stuck-bus timeout, with t_LOW/t_HIGH checked against the I2C spec minimums; WS2812 bit timing against the datasheet; quadrature decoding both directions; two engines at once; sleep until start bit; the board driver `host/protoemu.py` loading and running a program | `test/unit/tb_chip.py` |
+| Bus models | UART receiver and transmitter, SPI device (all 4 modes, checks CS/SCK idle levels), I2C target (address match, ACK/NACK, stretching, timing minimums), written from the protocol specs | `test/models/` |
+| Top-level tests | host link, UART TX, SPI controller and UART RX, on RTL and on the gate-level netlist | `test/test.py` |
+| Gate-level simulation | synthesised IHP netlists of both the gated and ungated designs run the power scenarios, which check their own UART data | `test/power/` |
+
+### How much was run
+
+* Random differential test on the final RTL: **20,400 random programs**, 400
+  clocks each (seeds 201–204 × 5,100), all matching the model on every clock.
+  The same count (seeds 101–106) also passed on the first clock-gated version.
+* Full chip suite (20 tests) and top-level tests (4) pass on the final RTL.
+* Energy scenarios: 12 gate-level simulations (3 netlists × 4 scenarios), all
+  passing their own data checks.
+* Layout (two engines, 30 ns clock), official GitHub build: the flow
+  completes with setup and hold met in all three corners (slow 1.08 V /
+  125 °C reaches 36.7 MHz against the 33.3 MHz target), the gate-level tests
+  pass on the routed netlist, and the Tiny Tapeout precheck passes, including
+  KLayout DRC with the SG13CMOS5L rules.
+* An earlier local build at 25 ns passed everything (LVS, Magic DRC, timing,
+  precheck), but the GitHub build at 25 ns, which uses a newer IHP PDK,
+  missed setup at the slow corner (37.3 MHz achievable). That is why the
+  clock target is 30 ns.
+
+### Bugs the tests found
+
+The differential test found two real RTL bugs during development. The FIFOs
+were popped or pushed on stalled or delayed cycles, and the OSR shift counter
+overflowed (32 + 32 wrapped in 6 bits). It also found unreset LUT tables
+leaving X values in simulation. The chip tests found program and model
+errors: a glitch filter reading the wrong LUT, I2C dividers off the spec, and
+WS2812 timing outside the datasheet.
+
+### Checking the checker
+
+A test that cannot fail proves nothing. After adding clock gating, the
+delay-countdown term was deliberately removed from the engine's clock-gate
+enable. The differential test failed on the first affected cycle
+(`dly: rtl=0x1 model=0x0`), so the comparison really does see gated-clock
+mistakes. The same was done for the second round of gates: masking one LUT
+from its state-flop gate enable failed within 1.2 µs (a pin mismatch), and
+dropping the "divider not zero" term from the divider's gate failed on cycle
+57 of the first case. Each original was restored and re-tested.
+
+## Clock gating and latches: why they are safe here
+
+* Each clock gate is the library's integrated clock-gating cell
+  (`sg13cmos5l_lgcp_1`, latch + AND), so the gated clock cannot glitch.
+  The enable only has to settle before the next rising edge.
+* The latch memories are written only from host-interface registers
+  (`reg_wdata`, address, write strobe), which hold steady for the whole write
+  cycle. Write data changes once per 6-byte write frame (384 clocks or more
+  apart at the fastest SCK), and the address changes no sooner than 64 clocks
+  after a write. The latch's transparent phase is the
+  high phase of its gated clock, so the latches see a stable value.
+* FIFO entries are flip-flops (not latches) behind per-entry clock gates,
+  because the RX FIFO's data input is combinational from the engine.
+* In simulation each cell has an equivalent behavioural model; synthesis
+  (`SYNTHESIS` defined) uses the library cells.
+
+## Not done
+
+* No formal proofs. The differential test is random, not exhaustive.
+* The Python model and the RTL were written by the same author. The bus
+  models check behaviour at the pins independently, but a shared
+  misunderstanding of the engine's own ISA would not be caught.
+* Only the typical corner was used for the power numbers.

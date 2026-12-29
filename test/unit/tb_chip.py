@@ -1,0 +1,491 @@
+"""Chip-level tests: the full tt_um_lolrekkles_protoemu top, programmed only through
+its 4-pin SPI host link, running the example programs in programs/ against
+independent bus models (test/models). One cocotb test per behaviour.
+"""
+import random
+from pathlib import Path
+
+import cocotb
+from cocotb.triggers import ClockCycles, RisingEdge, with_timeout
+
+import drivers as drv
+import pe_isa as isa
+from models.chip import Chip
+from models.i2c_target import I2cTarget
+from models.spi_device import SpiDevice
+from models.uart_model import uart_receive, uart_send
+from pasm import assemble_file
+
+PROG = Path(__file__).resolve().parents[2] / "programs"
+
+
+def prog(name: str, **defines):
+    return assemble_file(PROG / f"{name}.pasm", defines)
+
+
+async def chip_up(dut, **kw) -> Chip:
+    c = Chip(dut, **kw)
+    await c.reset()
+    return c
+
+
+def uo_bit(dut, i):
+    return lambda: (int(dut.uo_out.value) >> i) & 1
+
+
+# ------------------------------------------------------------------ host link
+@cocotb.test()
+async def host_link_registers(dut):
+    """ID, capabilities, scratch read/write, host event set/clear, sync byte."""
+    c = await chip_up(dut)
+    assert await c.host.read(isa.G_ID) == isa.CHIP_ID
+    caps = await c.host.read(isa.G_CAPS)
+    assert caps & 0xF == int(dut.NE.value), f"caps {caps:#x}"
+    for v in (0xDEADBEEF, 0x00000000, 0xFFFFFFFF, 0x12345678):
+        await c.host.write(isa.G_SCRATCH, v)
+        assert await c.host.read(isa.G_SCRATCH) == v
+    await c.host.write(isa.G_EVENTS, 0x00A5)          # set 0xA5
+    assert await c.host.read(isa.G_EVENTS) == 0xA5
+    await c.host.write(isa.G_EVENTS, 0x2100)          # clear 0x21
+    assert await c.host.read(isa.G_EVENTS) == 0x84
+    # engine register round trip and unmapped page reads 0
+    await c.ewrite(0, isa.E_CLKDIV, 0x1234)
+    assert await c.eread(0, isa.E_CLKDIV) == 0x1234
+    assert await c.host.read(0x7F00) == 0
+
+
+@cocotb.test()
+async def host_link_slow_and_fast_sck(dut):
+    """The link works from clk/8 to clk/64."""
+    c = await chip_up(dut)
+    for hp in (4, 8, 32):
+        c.host.hp = hp
+        await c.host.write(isa.G_SCRATCH, 0xA5A50000 | hp)
+        assert await c.host.read(isa.G_SCRATCH) == 0xA5A50000 | hp
+
+
+# ---------------------------------------------------------------------- UART
+async def uart_tx_case(dut, c: Chip, clkdiv: int, data: list[int]):
+    img = prog("uart_tx", CLKDIV=clkdiv)
+    await c.load(0, img)
+    await c.start([0])
+    got = []
+
+    async def rx():
+        for _ in data:
+            got.append(await uart_receive(dut.clk, uo_bit(dut, 0), 2 * clkdiv, timeout_clks=200 * clkdiv))
+    t = cocotb.start_soon(rx())
+    for b in data:
+        await c.push(0, drv.uart_tx_word(b))
+    await t
+    assert got == data, f"sent {data} got {got}"
+
+
+@cocotb.test()
+async def uart_tx_115200(dut):
+    c = await chip_up(dut)
+    await uart_tx_case(dut, c, 217, [0x55, 0xA5, 0x00, 0xFF, 0x80, 0x01, 0x3C])
+
+
+@cocotb.test()
+async def uart_tx_1mbaud(dut):
+    c = await chip_up(dut)
+    await uart_tx_case(dut, c, 25, [random.Random(3).randrange(256) for _ in range(12)])
+
+
+async def uart_rx_case(dut, c: Chip, name: str, clkdiv: int, data: list[int]):
+    img = prog(name, CLKDIV=clkdiv)
+    await c.load(1, img)
+    await c.start([1])
+    c.bus.drive(15, 1)
+    await ClockCycles(dut.clk, 50)
+    cpb = 8 * clkdiv
+    got = []
+    for b in data:
+        await uart_send(dut.clk, lambda v: c.bus.drive(15, v), cpb, b)
+        got.append(drv.uart_rx_byte(await c.pop(1)))
+    assert got == data, f"sent {data} got {got}"
+
+
+@cocotb.test()
+async def uart_rx_115200(dut):
+    c = await chip_up(dut)
+    await uart_rx_case(dut, c, "uart_rx", 54, [0x55, 0xA5, 0x00, 0xFF, 0x0F, 0xC3])
+
+
+@cocotb.test()
+async def uart_rx_framing_error_sets_event(dut):
+    c = await chip_up(dut)
+    await c.load(1, prog("uart_rx", CLKDIV=10))
+    await c.start([1])
+    c.bus.drive(15, 1)
+    await ClockCycles(dut.clk, 50)
+    await uart_send(dut.clk, lambda v: c.bus.drive(15, v), 80, 0x42, bad_stop=True)
+    await ClockCycles(dut.clk, 200)
+    assert (await c.host.read(isa.G_EVENTS)) & 0x80, "framing error must set event 7"
+    await c.host.write(isa.G_EVENTS, 0x8000)
+    await uart_send(dut.clk, lambda v: c.bus.drive(15, v), 80, 0x99)
+    words = [await c.pop(1), await c.pop(1)]
+    assert drv.uart_rx_byte(words[1]) == 0x99
+
+
+@cocotb.test()
+async def uart_rx_lut_glitch_filter(dut):
+    """1-clock glitches on RX break the plain receiver's frames but not the LUT-filtered one."""
+    c = await chip_up(dut)
+    await c.load(1, prog("uart_rx_filtered", CLKDIV=10))
+    await c.start([1])
+    c.bus.drive(15, 1)
+    await ClockCycles(dut.clk, 50)
+    cpb = 80
+    data = [0x5A, 0xFF, 0x00, 0x81]
+    got = []
+    for b in data:
+        bits = [0] + [(b >> i) & 1 for i in range(8)] + [1, 1]
+        for bit in bits:
+            for clk_i in range(cpb):
+                glitch = clk_i in (13, 47) and bit == 1 or clk_i == 30 and bit == 0
+                c.bus.drive(15, bit ^ int(glitch))
+                await RisingEdge(dut.clk)
+        c.bus.drive(15, 1)
+        got.append(drv.uart_rx_byte(await c.pop(1)))
+    assert got == data, f"sent {data} got {got}"
+
+
+# ----------------------------------------------------------------------- SPI
+async def spi_case(dut, c: Chip, mode: int, clkdiv: int, frames: list[list[int]]):
+    img = prog("spi_ctrl", CPOL=mode >> 1, CPHA=mode & 1, CLKDIV=clkdiv)
+    await c.load(0, img)
+    for p in (16,):
+        c.bus.drive(p, 0)
+    dev = SpiDevice(dut.clk, c.bus.level, c.bus.drive, sck=9, cs=10, mosi=11, miso=16, mode=mode)
+    rng = random.Random(mode)
+    replies = [[rng.randrange(256) for _ in f] for f in frames]
+    for r in replies:
+        dev.reply += r
+    cocotb.start_soon(dev.run())
+    await c.start([0])
+    got = []
+    for f in frames:
+        for w in drv.spi_frame(f):
+            await c.push(0, w)
+        for _ in f:
+            got.append(drv.spi_rx_byte(await c.pop(0)))
+    await ClockCycles(dut.clk, 20 * clkdiv)
+    assert dev.errors == [], dev.errors
+    assert dev.frames == frames, f"mode {mode}: device saw {dev.frames}, sent {frames}"
+    assert got == [b for r in replies for b in r], f"mode {mode}: controller read {got}"
+    # 4 ticks per bit -> SCK half period = 2 * clkdiv clocks
+    gaps = {b - a for a, b in zip(dev.edges, dev.edges[1:]) if b - a < 4 * clkdiv}
+    assert gaps == {2 * clkdiv}, f"SCK half periods {gaps}"
+
+
+@cocotb.test()
+async def spi_mode0(dut):
+    c = await chip_up(dut)
+    await spi_case(dut, c, 0, 3, [[0x9F, 0x00, 0x00], [0xA5]])
+
+
+@cocotb.test()
+async def spi_mode1(dut):
+    c = await chip_up(dut)
+    await spi_case(dut, c, 1, 3, [[0x12, 0x34]])
+
+
+@cocotb.test()
+async def spi_mode2(dut):
+    c = await chip_up(dut)
+    await spi_case(dut, c, 2, 4, [[0xF0, 0x0F, 0xAA]])
+
+
+@cocotb.test()
+async def spi_mode3(dut):
+    c = await chip_up(dut)
+    await spi_case(dut, c, 3, 2, [[0xC3], [0x01, 0x80]])
+
+
+# ----------------------------------------------------------------------- I2C
+# I2C-bus spec minimums (UM10204 table 10), in 20 ns clocks
+I2C_T = {100: (235, 200), 400: (65, 30)}  # (t_LOW >= 4.7/1.3 us, t_HIGH >= 4.0/0.6 us)
+
+
+async def i2c_setup(dut, clkdiv: int, d: int, stretch: int = 0, timeout: int | None = None):
+    c = await chip_up(dut)
+    c.bus.set_pull(0, 1)
+    c.bus.set_pull(1, 1)
+    defines = {"CLKDIV": clkdiv, "D": d}
+    img = prog("i2c_ctrl", **defines)
+    if timeout is not None:
+        img.timeout = timeout
+    await c.load(1, img)
+    tick = clkdiv
+    t_low, t_high = I2C_T[100 if clkdiv >= 20 else 400]
+    tgt = I2cTarget(dut.clk, c.bus.level, c.bus.drive, sda=0, scl=1, addr=0x50, stretch_clks=stretch,
+                    t_low_min=t_low, t_high_min=t_high)
+    cocotb.start_soon(tgt.run())
+    await c.start([1])
+    return c, tgt, tick
+
+
+async def i2c_txn(c: Chip, words: list[int], n_results: int) -> list[tuple[int, bool]]:
+    for w in words:
+        await c.push(1, w)
+    return [drv.i2c_result(await c.pop(1, timeout_clks=20_000_000)) for _ in range(n_results)]
+
+
+async def i2c_write_then_read(c: Chip, tgt: I2cTarget):
+    # write 3 bytes at register 0x10
+    r = await i2c_txn(c, [drv.I2C_START, drv.i2c_write(0xA0), drv.i2c_write(0x10), drv.i2c_write(0xDE),
+                          drv.i2c_write(0xAD), drv.i2c_write(0xBE), drv.I2C_STOP], 5)
+    assert all(ack for _, ack in r), f"write not acked: {r}"
+    assert [b for b, _ in r] == [0xA0, 0x10, 0xDE, 0xAD, 0xBE], "SDA readback differs from sent (arbitration)"
+    assert tgt.mem[0x10:0x13] == [0xDE, 0xAD, 0xBE]
+    # set pointer, repeated START, read 3 bytes (ACK, ACK, NACK)
+    r = await i2c_txn(c, [drv.I2C_START, drv.i2c_write(0xA0), drv.i2c_write(0x10), drv.I2C_START,
+                          drv.i2c_write(0xA1), drv.i2c_read(True), drv.i2c_read(True), drv.i2c_read(False),
+                          drv.I2C_STOP], 6)
+    assert [b for b, _ in r[3:]] == [0xDE, 0xAD, 0xBE], f"read {r}"
+    assert [a for _, a in r] == [True, True, True, True, True, False]
+    assert tgt.log.count("S") == 3 and tgt.log.count("P") == 2, tgt.log
+
+
+@cocotb.test()
+async def i2c_100khz_write_read(dut):
+    c, tgt, tick = await i2c_setup(dut, 25, 9)
+    await i2c_write_then_read(c, tgt)
+    assert tgt.errors == [], tgt.errors
+    periods = [b - a for a, b in zip(tgt.scl_rises, tgt.scl_rises[1:])]
+    assert min(periods) == 20 * tick, f"bit period {min(periods)} clocks"
+    assert 50e6 / min(periods) <= 100_000, "SCL faster than 100 kHz"
+
+
+@cocotb.test()
+async def i2c_400khz_with_clock_stretching(dut):
+    c, tgt, tick = await i2c_setup(dut, 6, 10, stretch=300)
+    await i2c_write_then_read(c, tgt)
+    assert tgt.errors == [], tgt.errors
+    # (rise-to-rise right after a stretch is shorter by design: the controller sees SCL
+    #  high mid-tick; t_HIGH/t_LOW minimums are still checked by the target model)
+    st = await c.status(1)
+    assert not st & (1 << 20), "stretching within the timeout must not set the sticky timeout bit"
+
+
+@cocotb.test()
+async def i2c_nack_and_stuck_bus_timeout(dut):
+    c, tgt, tick = await i2c_setup(dut, 6, 10, timeout=200)
+    r = await i2c_txn(c, [drv.I2C_START, drv.i2c_write(0xB0), drv.I2C_STOP], 1)
+    assert r == [(0xB0, False)], f"wrong address must be NACKed, got {r}"
+    periods = [b - a for a, b in zip(tgt.scl_rises, tgt.scl_rises[1:])]
+    assert min(periods) == 21 * tick and 50e6 / min(periods) <= 400_000, f"bit period {min(periods)} clocks"
+    assert tgt.errors == [], tgt.errors
+    assert not (await c.status(1)) & (1 << 20)
+    # a target holding SCL low forever: the controller must not hang
+    c.bus.drive(1, 0)
+    await c.push(1, drv.I2C_START)
+    await c.push(1, drv.i2c_write(0xA0))
+    await ClockCycles(dut.clk, 30_000)
+    assert (await c.status(1)) & (1 << 20), "stuck SCL must set the sticky timeout bit"
+    c.bus.drive(1, None)
+
+
+# -------------------------------------------------------------------- WS2812
+@cocotb.test()
+async def ws2812_bits(dut):
+    c = await chip_up(dut)
+    await c.load(1, prog("ws2812"))
+    await c.start([1])
+    leds = [(0xFF, 0x00, 0x81), (0x12, 0x34, 0x56)]
+    highs, lows = [], []
+
+    async def capture(nbits):
+        line = uo_bit(dut, 4)
+        while line() == 0:
+            await RisingEdge(dut.clk)
+        for _ in range(nbits):
+            h = l_ = 0
+            while line() == 1:
+                h += 1
+                await RisingEdge(dut.clk)
+            while line() == 0 and l_ < 200:
+                l_ += 1
+                await RisingEdge(dut.clk)
+            highs.append(h)
+            lows.append(l_)
+    t = cocotb.start_soon(capture(48))
+    for r, g, b in leds:
+        await c.push(1, drv.ws2812_word(r, g, b))
+    await with_timeout(t, 2, "ms")  # fail fast instead of hanging
+    bits = [1 if h > 30 else 0 for h in highs]
+    exp = []
+    for r, g, b in leds:
+        v = g << 16 | r << 8 | b
+        exp += [(v >> (23 - i)) & 1 for i in range(24)]
+    assert bits == exp
+    ns = lambda clks: clks * 20  # noqa: E731
+    for bit, h, l_ in zip(bits[:-1], highs, lows):
+        if bit:
+            assert 650 <= ns(h) <= 950 and 300 <= ns(l_) <= 600, (h, l_)
+        else:
+            assert 250 <= ns(h) <= 550 and 700 <= ns(l_) <= 1000, (h, l_)
+
+
+# --------------------------------------------------------------- quadrature
+@cocotb.test()
+async def quadrature_counts_both_directions(dut):
+    c = await chip_up(dut)
+    await c.load(0, prog("quadrature"))
+    await c.start([0])
+    seq = [(0, 0), (1, 0), (1, 1), (0, 1)]   # A leads B: forward
+    state = 0
+    c.bus.drive(17, 0)
+    c.bus.drive(18, 0)
+
+    async def step(d):
+        nonlocal state
+        state = (state + d) % 4
+        a, b = seq[state]
+        c.bus.drive(17, a)
+        c.bus.drive(18, b)
+        await ClockCycles(dut.clk, 37)
+
+    for _ in range(10):
+        await step(+1)
+    x = await c.eread(0, isa.E_X)
+    assert x == 10, f"10 forward steps, X={x}"
+    for _ in range(25):
+        await step(-1)
+    x = await c.eread(0, isa.E_X)
+    assert x == (-15) & 0xFFFF_FFFF, f"then 25 back, X={x:#x}"
+
+
+# ---------------------------------------------------------------- SPI target
+@cocotb.test()
+async def spi_target_mode0(dut):
+    """The chip as an SPI *peripheral*: a test controller clocks bytes in and out."""
+    c = await chip_up(dut)
+    await c.load(1, prog("spi_target"))
+    c.bus.drive(17, 0)
+    c.bus.drive(18, 1)                      # CS_n idle high before the engine starts
+    c.bus.drive(19, 0)
+    await c.start([1])                      # restart clears the FIFOs, so queue replies after it
+    for w in (0x3C, 0xC3, 0x5A):
+        await c.ewrite(1, isa.E_TXFIFO, drv.spi_target_reply(w))
+    await ClockCycles(dut.clk, 20)
+    hp = 10
+    sent, miso = [0x9F, 0x01, 0xFE], []
+    c.bus.drive(18, 0)
+    await ClockCycles(dut.clk, hp)
+    for byte in sent:
+        r = 0
+        for i in range(7, -1, -1):
+            c.bus.drive(19, (byte >> i) & 1)
+            await ClockCycles(dut.clk, hp)
+            r = r << 1 | uo_bit(dut, 5)()
+            c.bus.drive(17, 1)
+            await ClockCycles(dut.clk, hp)
+            c.bus.drive(17, 0)
+        miso.append(r)
+    await ClockCycles(dut.clk, hp)
+    c.bus.drive(18, 1)
+    got = [drv.spi_rx_byte(await c.pop(1)) for _ in sent]
+    assert got == sent, f"target received {got}"
+    assert miso == [0x3C, 0xC3, 0x5A], f"controller received {miso}"
+
+
+# -------------------------------------------------------------- concurrency
+@cocotb.test()
+async def uart_and_spi_concurrently(dut):
+    """UART TX on engine 0 and SPI mode 0 on engine 1, started on the same clock."""
+    c = await chip_up(dut)
+    await c.load(0, prog("uart_tx", CLKDIV=25))
+    spi = prog("spi_ctrl", CPOL=0, CPHA=0, CLKDIV=3)
+    await c.load(1, spi)
+    c.bus.drive(16, 0)
+    dev = SpiDevice(dut.clk, c.bus.level, c.bus.drive, sck=9, cs=10, mosi=11, miso=16, mode=0)
+    dev.reply = [0x11, 0x22, 0x33, 0x44]
+    cocotb.start_soon(dev.run())
+    await c.host.write(isa.G_CTRL, 0b11 | 0b11 << 8)
+    c.run_mask = 0b11
+    uart_data = [0xDE, 0xAD, 0xBE, 0xEF]
+    got = []
+
+    async def rx():
+        for _ in uart_data:
+            got.append(await uart_receive(dut.clk, uo_bit(dut, 0), 50, timeout_clks=20000))
+    t = cocotb.start_soon(rx())
+    for b in uart_data:
+        await c.ewrite(0, isa.E_TXFIFO, b)
+    for w in drv.spi_frame([0xCA, 0xFE, 0xBA, 0xBE]):
+        await c.push(1, w)
+    spi_rx = [drv.spi_rx_byte(await c.pop(1)) for _ in range(4)]
+    await t
+    assert got == uart_data
+    assert dev.frames == [[0xCA, 0xFE, 0xBA, 0xBE]] and spi_rx == [0x11, 0x22, 0x33, 0x44]
+
+
+# ----------------------------------------------------- sleep (energy track)
+@cocotb.test()
+async def uart_rx_sleeps_until_start_bit(dut):
+    """With .sleep the RX engine is inactive (asleep) while the line idles,
+    wakes on the start-bit edge and still receives correctly."""
+    c = await chip_up(dut)
+    await c.load(1, prog("uart_rx", CLKDIV=54))
+    await c.start([1])
+    c.bus.drive(15, 1)
+    await ClockCycles(dut.clk, 2000)
+    assert (await c.host.read(isa.G_ACTIVE)) & 0b10 == 0, "engine 1 should be asleep on an idle line"
+    active_clks = 0
+    total = 0
+
+    async def count():
+        nonlocal active_clks, total
+        while True:
+            await RisingEdge(dut.clk)
+            total += 1
+            active_clks += (int(dut.g_eng[1].u_eng.active.value))
+    counter = cocotb.start_soon(count())
+    for b in (0x48, 0x69):
+        await uart_send(dut.clk, lambda v: c.bus.drive(15, v), 432, b)
+        await ClockCycles(dut.clk, 3000)
+    got = [drv.uart_rx_byte(await c.pop(1)) for _ in range(2)]
+    counter.cancel()
+    assert got == [0x48, 0x69]
+    dut._log.info(f"RX engine active {active_clks}/{total} clocks ({100 * active_clks / total:.1f}%)")
+    assert active_clks < 0.75 * total
+
+
+# ------------------------------------------------------------- board driver
+@cocotb.test()
+async def host_driver_runs_uart_tx(dut):
+    """host/protoemu.py, the driver meant for the demo board, checks the chip, loads
+    uart_tx and pushes bytes through the real host link (driver runs in a thread)."""
+    import sys
+    from cocotb._bridge import bridge, resume   # cocotb 2.0's thread bridge
+    sys.path.insert(0, str(PROG.parent / "host"))
+    import protoemu
+
+    c = await chip_up(dut)
+
+    class Link:
+        def transfer(self, tx):
+            return resume(c.host.transfer)(tx)
+
+    chip = protoemu.ProtoEmu(Link())
+    image = prog("uart_tx", CLKDIV=25).to_json()
+    data = list(b"Hi!")
+    got = []
+
+    async def rx():
+        for _ in data:
+            got.append(await uart_receive(dut.clk, uo_bit(dut, 0), 50, timeout_clks=200_000))
+    t = cocotb.start_soon(rx())
+
+    def host_side():
+        assert chip.check() == 2
+        chip.load(0, image)
+        chip.start([0])
+        for b in data:
+            chip.push(0, b)
+    await bridge(host_side)()
+    await t
+    assert got == data, got

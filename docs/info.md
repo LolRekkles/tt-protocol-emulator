@@ -1,22 +1,61 @@
-<!---
-
-This file is used to generate your project datasheet. Please fill in the information below and delete any unused
-sections.
-
-You can also include images in this folder and reference them in the markdown. Each image must be less than
-512 kb in size, and the combined size of all images must be less than 1 MB.
--->
-
 ## How it works
 
-A small programmable engine that drives and samples the I/O pins under firmware control. It has instructions for reading pins, writing pins, counting cycles and waiting for precise delays, so serial protocols such as UART, SPI and I2C run as firmware loaded after fabrication instead of as fixed logic.
+Protocol Emulator is two small programmable I/O engines on one chip. Each
+engine runs a program of up to 32 16-bit instructions that drives and samples
+pins with clock-cycle timing, so serial protocols (UART, SPI controller and
+target, I2C with clock stretching, WS2812 LEDs, quadrature decoders...) are
+firmware loaded at run time instead of fixed logic. The two engines run at the
+same time and independently, each with its own clock divider.
 
-Work in progress: the instruction set is still being designed, and the current build is the template's example adder.
+Each engine has two 32-bit scratch registers (X, Y), input and output shift
+registers with automatic push/pull, 4-word TX and RX FIFOs to the host, up to
+2 side-set pins per instruction, WAIT with timeout, 8 event flags shared by all
+engines, and 8 four-input LUTs that can filter or decode pins before the
+program sees them (for example a 3-sample majority filter or a quadrature
+state machine).
+
+The design is built to use little energy:
+
+* each engine's state sits behind its own integrated clock gate, clocked only
+  on cycles where an instruction executes, a delay counts down or the host
+  writes to it;
+* a WAIT can put its engine to sleep until the awaited pin, event or LUT
+  output changes (the divider stops too);
+* instruction memory and LUT tables are latch-based standard-cell memory,
+  each word clock-gated and written only by the host, so it is never clocked
+  while a program runs, and it is 44% smaller than flip-flops.
+
+The host link is SPI mode 0 on `ui[0..2]` / `uo[7]`. A write frame is
+`{0,A[14:8]} A[7:0] D3 D2 D1 D0`, a read frame is `{1,A[14:8]} A[7:0]`, one
+turnaround byte, then 4 data bytes on MISO. The first MISO byte of every frame
+is `0xA5`. The full register map, instruction set and example programs are in
+`docs/reference.md` in the project repository.
+
+Engine pin numbers: P0–P7 are `uio[0..7]` (bidirectional, open-drain capable),
+P8–P14 are `uo[0..6]` (outputs), P15–P19 are `ui[3..7]` (inputs).
 
 ## How to test
 
-Load a protocol program, connect the target device to the protocol pins, then send or receive data through the engine. Exact pin assignments and loading steps will be documented once the instruction set is settled.
+1. Connect a microcontroller (for example the RP2040 on the Tiny Tapeout demo
+   board) to the host link: SCK → `ui[0]`, CS_n → `ui[1]`, MOSI → `ui[2]`,
+   MISO ← `uo[7]`. Keep SCK at or below clk/8.
+2. Read register 0x0000: it must return `0x50450001`, and every frame's first
+   MISO byte must be `0xA5`.
+3. Assemble a program for the 33.3 MHz project clock, e.g.
+   `python3 tools/pasm.py programs/uart_tx.pasm -D CLKDIV=145 -o uart_tx.json`
+   (the programs default to 50 MHz values; CLKDIV = f_clk / (2 × baud) for the UARTs),
+   and send each `(address, value)` write it lists to engine 0 (page 1:
+   address `0x0100 + offset`).
+4. Start the engine by writing `0x101` to CTRL (0x0003): run engine 0 and
+   restart it.
+5. Push bytes into engine 0's TX FIFO (address 0x012B). They come out of `uo[0]`
+   as 8N1 at 114943 baud (-0.2%) with CLKDIV=145 at 33.3 MHz. Read STATUS (0x012A) for FIFO levels.
+
+The other example programs (UART receiver, SPI controller/target, I2C
+controller, WS2812, quadrature decoder) load the same way into any engine.
 
 ## External hardware
 
-None yet.
+Whatever the program talks to: a USB-UART adapter for the UART programs,
+an SPI flash or sensor, an I2C EEPROM (with pull-ups on P0/P1), a WS2812 LED
+strip, or a rotary encoder.
