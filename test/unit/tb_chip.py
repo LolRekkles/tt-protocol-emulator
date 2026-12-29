@@ -12,6 +12,10 @@ import drivers as drv
 import pe_isa as isa
 from models.chip import Chip
 from models.i2c_target import I2cTarget
+from models.jtag_tap import JtagTap
+from models.onewire_device import OneWireDevice
+from models.ps2_device import Ps2Device
+from models.swd_target import SwdTarget
 from models.spi_device import SpiDevice
 from models.uart_model import uart_receive, uart_send
 from pasm import assemble_file
@@ -489,3 +493,181 @@ async def host_driver_runs_uart_tx(dut):
     await bridge(host_side)()
     await t
     assert got == data, got
+
+
+# ---------------------------------------------------------------------- JTAG
+async def jtag_scan(c: Chip, e: int, tms: list[int], tdi: list[int]) -> list[int]:
+    """Run one scan on the jtag program; returns the TDO bit of every TCK cycle."""
+    assert len(tms) < 96, "keep scans within the RX FIFO (3 result words)"
+    for w in drv.jtag_words(tms, tdi):
+        await c.push(e, w)
+    words = [await c.pop(e) for _ in range(drv.jtag_result_words(len(tms)))]
+    return drv.jtag_tdo(words, len(tms))
+
+
+@cocotb.test()
+async def jtag_idcode_and_bypass(dut):
+    """JTAG host on engine 2: reset the TAP, read IDCODE, then select BYPASS."""
+    c = await chip_up(dut)
+    c.bus.set_pull(15, 1)                   # TDO released between shifts
+    idcode = 0x1BA0_0477
+    tap = JtagTap(dut.clk, c.bus.level, c.bus.drive, tck=12, tms=13, tdi=14, tdo=15, idcode=idcode)
+    cocotb.start_soon(tap.run())
+    await c.load(2, prog("jtag"))
+    await c.start([2])
+
+    # Test-Logic-Reset, Run-Test/Idle, Select-DR, Capture-DR, Shift-DR x32, Update-DR, Idle
+    tms = [int(b) for b in "11111" + "0100" + "0" * 31 + "1" + "10"]
+    tdo = await jtag_scan(c, 2, tms, [0] * len(tms))
+    got = sum(b << i for i, b in enumerate(tdo[9:41]))
+    assert got == idcode, f"IDCODE {got:#010x}"
+    assert tap.state == "RTI", tap.state
+
+    # load BYPASS (IR = 1111): Select-DR, Select-IR, Capture-IR, Shift-IR x4, Update-IR, Idle
+    tms = [int(b) for b in "1100" + "0001" + "10"]
+    tdi = [0, 0, 0, 0, 1, 1, 1, 1, 0, 0]
+    tdo = await jtag_scan(c, 2, tms, tdi)
+    assert tdo[4:8] == [1, 0, 0, 0], f"captured IR {tdo[4:8]} (must be 0b0001)"
+    assert tap.ir == 0b1111, tap.ir
+
+    # BYPASS is one bit long: TDO is TDI one cycle late, after a captured 0
+    pattern = [1, 0, 1, 1, 0, 0, 1, 0]
+    tms = [int(b) for b in "100" + "0000000" + "1" + "10"]
+    tdi = [0, 0, 0] + pattern + [0, 0]
+    tdo = await jtag_scan(c, 2, tms, tdi)
+    assert tdo[3:11] == [0] + pattern[:-1], f"bypass TDO {tdo[3:11]}"
+    assert tap.state == "RTI", tap.state
+
+
+# ----------------------------------------------------------------------- SWD
+async def swd_drive(c: Chip, e: int, bits: list[int]) -> None:
+    for w in drv.swd_drive(bits):
+        await c.push(e, w)
+
+
+async def swd_sample(c: Chip, e: int, cycles: int) -> list[int]:
+    await c.push(e, drv.swd_read(cycles)[0])
+    return drv.swd_bits([await c.pop(e) for _ in range(drv.swd_read_words(cycles))], cycles)
+
+
+async def swd_transfer(c: Chip, e: int, apndp: int, rnw: int, addr: int, value: int = 0,
+                       request: list[int] | None = None) -> tuple[int, int | None]:
+    """One SWD transfer; returns (ACK, read data or None)."""
+    await swd_drive(c, e, request or drv.swd_request(apndp, rnw, addr))
+    if rnw:
+        bits = await swd_sample(c, e, 38)       # turnaround, ACK, data, parity, turnaround
+        ack = bits[1] | bits[2] << 1 | bits[3] << 2
+        data = sum(b << i for i, b in enumerate(bits[4:36]))
+        if ack == drv.SWD_ACK_OK:
+            assert bits[36] == drv.swd_parity(data), "read parity"
+        result = ack, data
+    else:
+        bits = await swd_sample(c, e, 5)        # turnaround, ACK, turnaround
+        ack = bits[1] | bits[2] << 1 | bits[3] << 2
+        if ack == drv.SWD_ACK_OK:
+            await swd_drive(c, e, [(value >> i) & 1 for i in range(32)] + [drv.swd_parity(value)])
+        result = ack, None
+    await swd_drive(c, e, [0] * 8)              # idle cycles
+    return result
+
+
+@cocotb.test()
+async def swd_read_idcode_and_power_up(dut):
+    """SWD host on engine 1: line reset, DPIDR, CTRL/STAT power-up handshake, error recovery."""
+    c = await chip_up(dut)
+    c.bus.set_pull(2, 1)                    # SWDIO pull-up
+    dpidr = 0x0BC1_2477
+    tgt = SwdTarget(dut.clk, c.bus.level, c.bus.drive, swclk=3, swdio=2, dpidr=dpidr,
+                    chip_drives=lambda: (c.bus.chip_out()[1] >> 2) & 1)
+    cocotb.start_soon(tgt.run())
+    await c.load(1, prog("swd"))
+    await c.start([1])
+
+    await swd_drive(c, 1, drv.swd_line_reset())
+    assert await swd_transfer(c, 1, 0, 1, 0x0) == (drv.SWD_ACK_OK, dpidr)
+    assert await swd_transfer(c, 1, 0, 0, 0x4, 0x5000_0000) == (drv.SWD_ACK_OK, None)
+    assert await swd_transfer(c, 1, 0, 1, 0x4) == (drv.SWD_ACK_OK, 0xF000_0000), "power-up ACKs"
+    assert tgt.errors == [], tgt.errors
+
+    # a request with bad parity gets no answer (the pull-up reads as ACK 0b111) ...
+    bad = drv.swd_request(0, 1, 0x0)
+    bad[5] ^= 1
+    ack, _ = await swd_transfer(c, 1, 0, 1, 0x0, request=bad)
+    assert ack == 0b111, f"ACK {ack:03b} to a bad request"
+    assert len(tgt.errors) == 1 and "bad request" in tgt.errors[0], tgt.errors
+    # ... until a line reset
+    await swd_drive(c, 1, drv.swd_line_reset())
+    assert await swd_transfer(c, 1, 0, 1, 0x0) == (drv.SWD_ACK_OK, dpidr)
+    assert tgt.line_resets == 2
+
+
+# -------------------------------------------------------------------- 1-Wire
+@cocotb.test()
+async def onewire_presence_rom_and_temperature(dut):
+    """1-Wire master on engine 0: presence, READ ROM, SKIP ROM + READ SCRATCHPAD, slot timing."""
+    c = await chip_up(dut)
+    c.bus.set_pull(4, 1)
+    await c.load(0, prog("onewire"))       # CLKDIV 50: 1 us ticks at the bench's 50 MHz
+    await c.start([0])
+
+    async def reset() -> bool:
+        await c.push(0, drv.ONEWIRE_RESET)
+        return drv.onewire_presence(await c.pop(0))
+
+    async def touch(b: int) -> int:
+        await c.push(0, drv.onewire_touch(b))
+        return drv.onewire_byte(await c.pop(0))
+
+    assert not await reset(), "presence reported with no device on the bus"
+    dev = OneWireDevice(dut.clk, c.bus.level, c.bus.drive, pin=4, clk_per_us=50,
+                        serial=bytes([0x9A, 0x3C, 0x51, 0x08, 0x00, 0x00]), temp_raw=0x0191)
+    cocotb.start_soon(dev.run())
+
+    assert await reset(), "no presence pulse"
+    assert await touch(0x33) == 0x33                 # READ ROM (the line shows what we wrote)
+    rom = bytes([await touch(0xFF) for _ in range(8)])
+    assert rom == dev.rom, f"ROM {rom.hex()} state={dev.state} cmds={dev.commands} errs={dev.errors} pulses={sorted(set(dev.low_pulses))[:8]}"
+    assert drv.onewire_crc8(rom) == 0, "ROM CRC"
+
+    assert await reset()
+    await touch(0xCC)                                # SKIP ROM
+    await touch(0xBE)                                # READ SCRATCHPAD
+    sp = bytes([await touch(0xFF) for _ in range(9)])
+    assert drv.onewire_crc8(sp) == 0, f"scratchpad CRC {sp.hex()}"
+    temp = int.from_bytes(sp[0:2], "little", signed=True) / 16
+    assert temp == 25.0625, temp
+
+    assert dev.resets == 2 and dev.commands == [0x33, 0xCC, 0xBE] and dev.errors == [], (dev.commands, dev.errors)
+    short = [w for w in dev.low_pulses if w < 30]
+    long_ = [w for w in dev.low_pulses if w >= 30]
+    assert short and all(1 <= w < 15 for w in short), f"write-1/read pulses {sorted(set(short))} us"
+    assert long_ and all(60 <= w <= 120 for w in long_), f"write-0 pulses {sorted(set(long_))} us"
+
+
+# ---------------------------------------------------------------------- PS/2
+@cocotb.test()
+async def ps2_keyboard_frames_parity_and_resync(dut):
+    """PS/2 receiver on engine 1: scancodes, a parity error, and a frame cut short."""
+    c = await chip_up(dut)
+    for p in (5, 6):
+        c.bus.set_pull(p, 1)
+    kbd = Ps2Device(dut.clk, c.bus.drive, clk_pin=5, data_pin=6, clk_per_us=50)
+    await c.load(1, prog("ps2_rx"))         # 5 us ticks at the bench's 50 MHz
+    await c.start([1])
+    await ClockCycles(dut.clk, 1000)
+    assert (await c.status(1)) >> 19 & 1, "engine should sleep while the bus is idle"
+
+    async def send_all():
+        await kbd.send(0x1C)                    # 'A' make
+        await kbd.send(0xF0)                    # break prefix
+        await kbd.send(0x1C)                    # 'A' break
+        await kbd.send(0x5A, bad_parity=True)   # Enter, with a parity error
+        await kbd.send(0x29, stop_after=5)      # Space, cut short after 5 bits
+        await kbd.send(0x29)                    # Space again, complete
+    t = cocotb.start_soon(send_all())
+    got = [drv.ps2_frame(await c.pop(1, timeout_clks=10_000_000)) for _ in range(6)]
+    await t
+    assert got[:3] == [(0x1C, True), (0xF0, True), (0x1C, True)], got
+    assert got[3] == (0x5A, False), f"parity error not flagged: {got[3]}"
+    assert got[4][1] is False, f"cut-short frame not flagged: {got[4]}"
+    assert got[5] == (0x29, True), f"no resync after the cut-short frame: {got[5]}"
