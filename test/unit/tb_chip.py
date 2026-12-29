@@ -481,7 +481,7 @@ async def host_driver_runs_uart_tx(dut):
     t = cocotb.start_soon(rx())
 
     def host_side():
-        assert chip.check() == 2
+        assert chip.check() == 3
         chip.load(0, image)
         chip.start([0])
         for b in data:
