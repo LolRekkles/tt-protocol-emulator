@@ -167,6 +167,36 @@
     }
   }
 
+  /** An LM75-style I2C thermometer at address 0x48: two bytes, sixteenths of a degree. */
+  class Thermometer {
+    constructor(chip, sda, scl, celsius) {
+      const raw = Math.round(celsius * 16) & 0xFFF;
+      Object.assign(this, { chip, sda, scl, bytes: [raw >> 4, (raw & 15) << 4], d: 1, c: 1, n: -1, byte: -1, shift: 0, more: true, out: null, wait: 0 });
+    }
+    set(v) { this.out = v; this.wait = 10; }             // SDA changes 0.3 µs after SCL falls
+    clock() {
+      const d = this.chip.level >> this.sda & 1, c = this.chip.level >> this.scl & 1;
+      if (this.wait && !--this.wait) this.chip.drive(this.sda, this.out);
+      if (c && this.c && d !== this.d) {                 // START or STOP
+        this.n = d ? -1 : 0; this.byte = -1; this.shift = 0; this.more = true;
+        this.chip.drive(this.sda, null); this.wait = 0;
+      } else if (c && !this.c && this.n >= 0) {
+        if (this.n < 8) this.shift = this.shift << 1 | d;
+        else if (this.byte >= 0) this.more = !d;         // the controller's ACK asks for another byte
+        this.n++;
+      } else if (!c && this.c && this.n >= 0) {
+        if (this.n === 9) { this.n = this.more ? 0 : -1; this.byte++; }
+        if (this.n < 0) this.set(null);
+        else if (this.n === 8) {
+          const mine = this.byte < 0 && this.shift === (0x48 << 1 | 1);
+          if (this.byte < 0 && !mine) this.n = -1;
+          this.set(mine ? 0 : null);
+        } else this.set(this.byte >= 0 && !(this.bytes[this.byte % 2] >> 7 - this.n & 1) ? 0 : null);
+      }
+      this.d = d; this.c = c;
+    }
+  }
+
   // Key codes (USB HID usage tables) for what can be typed
   const KEYS = {};
   "abcdefghijklmnopqrstuvwxyz1234567890".split("").forEach((c, i) => { KEYS[c] = 4 + i; });
@@ -188,9 +218,59 @@
     }
   }
 
+  // The clock the layout is checked at. USB needs a multiple of 15 MHz, so it runs at 30.
+  const MHZ = 100 / 3, UART_BIT = 290;
+  const UART_TX = { CLKDIV: 145 }, UART_RX = { CLKDIV: 36 }, LEDS = { CLKDIV: 4 };
+
+  const COLD_TO_HOT = ["#0067ff", "#00a3c8", "#00a35a", "#7fbf00", "#ffd000", "#ffa000", "#ff6a00", "#ff2d00"];
+  /** A colour as the word the WS2812 program wants: green, red, blue from the top. */
+  const grb = (css) => {
+    const c = parseInt(css.slice(1), 16);
+    return ((c >> 8 & 255) * 2 ** 24 + (c >> 16 & 255) * 2 ** 16 + (c & 255) * 2 ** 8) >>> 0;
+  };
+
   const demos = [
     {
-      id: "usb", name: "USB keyboard", clockMHz: 30,
+      id: "three", name: "Three at once", clockMHz: MHZ, device: "the thermometer",
+      about: "Three engines, three protocols. Engine 0 reads a thermometer over I2C. While it takes the next reading, engine 1 sends the first one as text and engine 2 shows it on a strip of eight lights.",
+      programs: ["i2c_ctrl", "uart_tx", "ws2812"], defines: [{ CLKDIV: 17, D: 9 }, UART_TX, LEDS],
+      nets: [], pullUps: [0, 1],
+      input: { label: "Temperature at the sensor, °C", kind: "number", value: "23.5", min: -40, max: 125, step: 0.5 },
+      pins: [[0, "SDA"], [1, "SCL"], [8, "Serial out"], [12, "Light data"]],
+      setup(chip, value) {
+        const celsius = Math.max(-40, Math.min(125, parseFloat(value) || 0));
+        const sensor = new Thermometer(chip, 0, 1, celsius);
+        const read = [0x80000000, ((~0x91 & 0xFF) << 1) * 2 ** 22, 1 << 22, 0, 0xC0000000];
+        const i2c = new Host(chip, 0, read), serial = new Host(chip, 1, []), lights = new Host(chip, 2, []);
+        let told = false, idle = 0;
+        return {
+          clock() {
+            sensor.clock(); i2c.clock(); serial.clock(); lights.clock();
+            if (!told && i2c.got.length === 3) {         // the first reading is in: pass it on, take another
+              told = true;
+              const raw = ((i2c.got[1] >> 1 & 255) << 8 | i2c.got[2] >> 1 & 255) << 16 >> 20, t = raw / 16;
+              serial.words.push(...bytesOf(t.toFixed(1) + "C", 8));
+              const lit = Math.max(0, Math.min(8, Math.round(t / 5)));
+              lights.words.push(...COLD_TO_HOT.map((c, k) => k < lit ? grb(c) : 0));
+              i2c.words.push(...read);
+            }
+            const busy = !told || i2c.got.length < 6 || [i2c, serial, lights].some((h) => h.words.length || h.eng.tx.length || !h.eng.stalled);
+            idle = busy ? 0 : idle + 1;
+          },
+          done: () => idle > 400, tail: 0, max: 60000,
+        };
+      },
+      decode: (tr) => [{ name: "I2C bytes", spans: i2c(tr, 0, 1) }, { name: "Characters", spans: uart(tr, 8, UART_BIT) },
+        { name: "Colours", spans: ws2812(tr, 12, 1000 / MHZ) }],
+      result([bus, text, strip]) {
+        const [a, b] = bus.spans.filter((s) => s.value !== undefined && !s.address);
+        if (!b) return "The sensor was never read.";
+        const t = ((a.value << 8 | b.value) << 16 >> 20) / 16, on = strip.spans.filter((s) => s.css !== "#000000").length;
+        return `The sensor reads ${t.toFixed(1)} °C. The serial line sent “${text.spans.map((s) => s.text).join("")}”, and ${on} of ${strip.spans.length} lights are on.`;
+      },
+    },
+    {
+      id: "usb", name: "USB keyboard", clockMHz: 30, device: "the keyboard",
       about: "The chip has no USB hardware. One engine asks a keyboard for a key press, receives the answer and acknowledges it before the deadline, all in 31 instructions.",
       programs: ["usb_ls_host"], nets: [], pullUps: [7],
       input: { label: "Key pressed on the keyboard", value: "J", max: 1 },
@@ -208,9 +288,9 @@
       },
     },
     {
-      id: "i2c", name: "I2C, both ends", clockMHz: 50,
+      id: "i2c", name: "I2C, both ends", clockMHz: MHZ,
       about: "Two engines share one bus. Engine 0 is the controller; engine 1 is a memory chip that recognises its own address and holds the clock when it needs time.",
-      programs: ["i2c_ctrl", "i2c_target"], defines: [{ CLKDIV: 6, D: 10 }, {}],
+      programs: ["i2c_ctrl", "i2c_target"], defines: [{ CLKDIV: 4, D: 10 }, {}],
       nets: [[0, 2], [1, 3]], pullUps: [0, 1],
       input: { label: "Two characters to store and read back", value: "Hi", max: 2 },
       pins: [[0, "SDA", [2]], [1, "SCL", [3]]],
@@ -246,9 +326,9 @@
       },
     },
     {
-      id: "uart", name: "UART", clockMHz: 50,
+      id: "uart", name: "UART", clockMHz: MHZ,
       about: "Engine 0 sends text at 115200 baud, and engine 1 receives it over a wire. Engine 1 sleeps between characters until the line moves.",
-      programs: ["uart_tx", "uart_rx"], nets: [[8, 15]], pullUps: [],
+      programs: ["uart_tx", "uart_rx"], defines: [UART_TX, UART_RX], nets: [[8, 15]], pullUps: [],
       input: { label: "Text to send", value: "Hello", max: 16 },
       pins: [[8, "TX to RX", [15]]],
       setup(chip, value) {
@@ -256,14 +336,14 @@
         this.rx = rx;
         return { clock() { tx.clock(); rx.clock(); }, done: () => rx.got.length >= data.length, tail: 600, max: 200000 };
       },
-      decode: (tr) => [{ name: "Characters", spans: uart(tr, 8, 434) }],
+      decode: (tr) => [{ name: "Characters", spans: uart(tr, 8, UART_BIT) }],
       result() {
         const b = Uint8Array.from(this.rx.got, (w) => w >>> 24);
         return b.length ? `Engine 1 received “${new TextDecoder().decode(b)}”.` : "Engine 1 received nothing.";
       },
     },
     {
-      id: "spi", name: "SPI, both ends", clockMHz: 50,
+      id: "spi", name: "SPI, both ends", clockMHz: MHZ,
       about: "Engine 0 is the controller and engine 1 the peripheral. Each sends while it receives.",
       programs: ["spi_ctrl", "spi_target"], defines: [{ CLKDIV: 5 }, {}],
       nets: [[9, 17], [10, 18], [11, 19], [13, 16]], pullUps: [],
@@ -285,25 +365,25 @@
       result: ([a, b]) => `Sent “${a.spans.map((s) => s.text).join("")}” and got “${b.spans.map((s) => s.text).join("")}” back.`,
     },
     {
-      id: "ws2812", name: "LED strip", clockMHz: 50,
+      id: "ws2812", name: "LED strip", clockMHz: MHZ,
       about: "WS2812 lights read a bit from how long each pulse lasts: 0.4 µs is a 0 and 0.8 µs is a 1. The colours below are measured from the wire.",
-      programs: ["ws2812"], nets: [], pullUps: [],
+      programs: ["ws2812"], defines: [LEDS], nets: [], pullUps: [],
       input: { label: "Colours", kind: "colours", value: "#ff2d00 #ffb000 #00a35a #0067ff #a000ff" },
       pins: [[12, "DIN"]],
       setup(chip, value) {
-        const px = value.split(" ").map((c) => parseInt(c.slice(1), 16));
-        const h = new Host(chip, 0, px.map((c) => ((c >> 8 & 255) * 2 ** 24 + (c >> 16 & 255) * 2 ** 16 + (c & 255) * 2 ** 8) >>> 0));
+        const px = value.split(" ");
+        const h = new Host(chip, 0, px.map(grb));
         let quiet = 0;
         return {
           clock() { h.clock(); quiet = chip.level >> 12 & 1 || h.words.length ? 0 : quiet + 1; },
           done: () => quiet > 300, tail: 0, max: 60000,
         };
       },
-      decode: (tr) => [{ name: "Colours", spans: ws2812(tr, 12, 20) }],
+      decode: (tr) => [{ name: "Colours", spans: ws2812(tr, 12, 1000 / MHZ) }],
       result: ([d]) => `${d.spans.length} lights lit.`,
     },
     {
-      id: "own", name: "Your own", clockMHz: 50,
+      id: "own", name: "Your own", clockMHz: MHZ,
       about: "Start from a square wave and make your own signal. Pins P8 to P14 are outputs; the full instruction set is in docs/reference.md.",
       programs: ["square_wave"], nets: [], pullUps: [],
       pins: [[8, "P8"], [9, "P9"], [10, "P10"], [11, "P11"], [12, "P12"]],
@@ -326,10 +406,19 @@
 .wrap
 `;
 
-  /** Run a demo from reset. sources: the text of each engine's program. */
-  function simulate(demo, sources, value) {
-    const images = sources.map((text, i) => {
-      try { return root.pasm.assemble(text, (demo.defines || [])[i]); }
+  /** Each engine's program as the page shows it, with this demo's settings written in. */
+  function sources(demo) {
+    return demo.programs.map((name, i) => Object.entries((demo.defines || [])[i] || {}).reduce((text, [k, v]) => {
+      const line = new RegExp(`^\\.define ${k}\\s.*$`, "m");
+      if (!line.test(text)) throw new Error(`${name} has no setting ${k}`);
+      return text.replace(line, `.define ${k} ${v}`.padEnd(32) + ` ; set for ${demo.clockMHz.toFixed(1)} MHz`);
+    }, root.programs[name]));
+  }
+
+  /** Run a demo from reset. texts: the text of each engine's program. */
+  function simulate(demo, texts, value) {
+    const images = texts.map((text, i) => {
+      try { return root.pasm.assemble(text); }
       catch (e) { e.engine = i; throw e; }
     });
     const chip = new root.Chip(demo);
@@ -363,5 +452,6 @@
 
   root.demos = demos;
   root.simulate = simulate;
+  root.sources = sources;
   root.SQUARE = SQUARE;
-})(typeof module !== "undefined" ? (module.exports = Object.assign(module.exports, require("./engine.js"))) : (window.PE = window.PE || {}));
+})(typeof module !== "undefined" ? (module.exports = Object.assign(module.exports, require("./engine.js"), require("./programs.js"))) : (window.PE = window.PE || {}));

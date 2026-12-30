@@ -111,12 +111,13 @@ def test_demos():
         PE.programs.square_wave = PE.SQUARE;
         const out = {};
         for (const d of PE.demos) {
-            const tr = PE.simulate(d, d.programs.map((p) => PE.programs[p]), input.values[d.id]);
+            const tr = PE.simulate(d, PE.sources(d), input.values[d.id]);
             out[d.id] = [tr.finished, tr.result, tr.rows.map((r) => r.spans.map((s) => s.text))];
         }
         console.log(JSON.stringify(out));""",
                {"dir": str(ROOT / "playground"),
-                "values": {"usb": "Q", "i2c": "Zq", "uart": "caf\u00e9", "spi": "abc", "ws2812": "#010203 #ff0080"}})
+                "values": {"usb": "Q", "i2c": "Zq", "uart": "caf\u00e9", "spi": "abc", "ws2812": "#010203 #ff0080", "three": "-12.3"}})
+    assert got["three"][:2] == [True, "The sensor reads -12.3 \u00b0C. The serial line sent \u201c-12.3C\u201d, and 0 of 8 lights are on."]
     assert got["usb"] == [True, "The keyboard sent \u201cQ\u201d, and the engine acknowledged it.",
                           [["IN, address 5", "DATA0 02 00 14 00 00 00 00 00", "ACK"]]]
     assert got["i2c"][:2] == [True, "Read back from address 0x50: Z q"]
@@ -124,3 +125,53 @@ def test_demos():
     assert got["uart"][:2] == [True, "Engine 1 received \u201ccaf\u00e9\u201d."]
     assert got["spi"][:2] == [True, "Sent \u201cabc\u201d and got \u201cABC\u201d back."]
     assert got["ws2812"] == [True, "2 lights lit.", [["#010203", "#ff0080"]]]
+
+
+def edges(level: list, pin: int) -> list:
+    return [t for t in range(1, len(level)) if (level[t] ^ level[t - 1]) >> pin & 1]
+
+
+def test_demos_run_at_the_chips_clock():
+    """No demo runs faster than the layout is checked for, the bus speeds are right at that clock, and the
+    settings are in the program text the page shows (so editing them there works)."""
+    got = node("""
+        Object.assign(PE, require(input + "/demos.js"), require(input + "/programs.js"));
+        PE.programs.square_wave = PE.SQUARE;
+        const out = {};
+        for (const d of PE.demos) {
+            const tr = PE.simulate(d, PE.sources(d), d.input ? d.input.value : "");
+            out[d.id] = { mhz: d.clockMHz, level: [...tr.level.slice(0, tr.n)], engines: tr.eng.length };
+        }
+        const uart = PE.demos.find((d) => d.id === "uart"), src = PE.sources(uart);
+        const n = PE.simulate(uart, src, "a").n;
+        src[0] = src[0].replace(/(\\.define CLKDIV) .*/, "$1 290"); src[1] = src[1].replace(/(\\.define CLKDIV) .*/, "$1 72");
+        out.slower = PE.simulate(uart, src, "a").n / n;
+        console.log(JSON.stringify(out));""", str(ROOT / "playground"))
+    assert 1.7 < got.pop("slower") < 2.1
+    for name, d in got.items():
+        assert d["mhz"] <= 33.34, f"{name} runs at {d['mhz']} MHz"
+
+    def times(name, pin):
+        return [t / got[name]["mhz"] for t in edges(got[name]["level"], pin)]          # microseconds
+
+    for name in ("uart", "three"):
+        t = times(name, 8)
+        assert min(b - a for a, b in zip(t, t[1:])) == pytest.approx(1e6 / 115200, rel=0.02), name
+    for name in ("ws2812", "three"):
+        t = times(name, 12)
+        for high in (b - a for a, b in zip(t[::2], t[1::2])):
+            assert 0.25 <= high <= 0.55 or 0.65 <= high <= 0.95, (name, high)
+    for name, fastest in (("i2c", 2.5), ("three", 10)):
+        t = times(name, 1)[1::2]                                                        # SCL, one kind of edge
+        assert fastest * 0.99 <= min(b - a for a, b in zip(t, t[1:])) <= fastest * 1.1, name
+
+
+def test_three_protocols_at_the_same_time():
+    got = node("""
+        Object.assign(PE, require(input + "/demos.js"), require(input + "/programs.js"));
+        const d = PE.demos.find((d) => d.id === "three"), tr = PE.simulate(d, PE.sources(d), d.input.value);
+        console.log(JSON.stringify([d.programs, [...tr.level.slice(0, tr.n)]]));""", str(ROOT / "playground"))
+    assert len(set(got[0])) == 3
+    spans = [edges(got[1], pin) for pin in (1, 8, 12)]                                  # SCL, serial, lights
+    begin, end = max(s[0] for s in spans), min(s[-1] for s in spans)
+    assert end - begin >= 3000 and all(sum(begin <= t <= end for t in s) >= 5 for s in spans)

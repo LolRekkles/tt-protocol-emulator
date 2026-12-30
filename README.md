@@ -8,7 +8,7 @@ small identical engines, each running a program of up to 32 instructions that
 drives and samples pins with clock-cycle timing. The protocol is the program,
 loaded over a 4-wire link at run time.
 
-![The playground: a USB keyboard answering the chip, and the program that asked](docs/playground.jpg)
+![The playground: three engines reading a thermometer over I2C, sending text and driving lights at the same time](docs/playground.jpg)
 
 **Try it:** clone the repository and open `playground/index.html` in a browser.
 Nothing to install. Change a program and watch the pins; point at any moment to see

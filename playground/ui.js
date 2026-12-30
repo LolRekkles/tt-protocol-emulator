@@ -16,7 +16,7 @@
   function choose(d) {
     demo = d;
     value = d.input ? d.input.value : "";
-    sources = d.programs.map((p) => PE.programs[p]);
+    sources = PE.sources(d);
     [...$("demos").children].forEach((b, i) => b.setAttribute("aria-pressed", String(PE.demos[i] === d)));
     $("about").textContent = d.about;
     const form = $("input");
@@ -29,7 +29,8 @@
       form.append(el("label", { textContent: d.input.label }), ...picks);
     } else if (d.input) {
       form.append(el("label", { textContent: d.input.label, htmlFor: "value" }), el("input", {
-        id: "value", type: "text", value, maxLength: d.input.max, spellcheck: false,
+        id: "value", value, spellcheck: false,
+        ...(d.input.kind === "number" ? { type: "number", min: d.input.min, max: d.input.max, step: d.input.step } : { type: "text", maxLength: d.input.max }),
         oninput(e) { if (e.target.value) { value = e.target.value; run(); } },
       }));
     }
@@ -49,7 +50,7 @@
       oninput() { sources[i] = p.text.value; p.mark.style.display = "none"; clearTimeout(timer); timer = setTimeout(() => run(true), 200); },
       onscroll() { place(p); },
     });
-    const restore = el("button", { type: "button", textContent: "Restore the program", onclick() { sources[i] = p.text.value = PE.programs[name]; run(true); } });
+    const restore = el("button", { type: "button", textContent: "Restore the program", onclick() { sources[i] = p.text.value = PE.sources(demo)[i]; run(true); } });
     p.root = el("article", { className: "engine" },
       el("div", { className: "bar" }, el("h2", { textContent: `Engine ${i}: ${name}` }), restore),
       p.doing, regs, el("div", { className: "edit" }, p.mark, p.text), p.error);
@@ -223,7 +224,7 @@
     cursor = Math.max(0, Math.min(tr.n - 1, cursor));
     const wires = demo.pins.map(([p, name, more]) => {
       const d = driver([p, ...(more || [])], cursor), lv = tr.level[cursor] >> p & 1 ? "high" : "low";
-      return `${name} is ${lv}${d < 0 ? " (pull-up)" : d === 3 ? ", driven by the keyboard" : `, driven by engine ${d}`}`;
+      return `${name} is ${lv}${d < 0 ? " (pull-up)" : d === 3 ? `, driven by ${demo.device}` : `, driven by engine ${d}`}`;
     });
     $("moment").textContent = `At ${us(cursor).toFixed(2)} µs: ${wires.join("; ")}.`;
     panes.forEach((p, i) => {
