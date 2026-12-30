@@ -17,81 +17,87 @@ things.
 | Per-entry FIFO clock gates | `pe_fifo.v` | a FIFO word is clocked only when written; no enable multiplexers |
 | Gates on the remaining flops | LUT state and control, FIFO pointers, divider, host decoder, global registers | each clocked only when it can change; when no engine runs, only the pin synchronisers and the SPI target see every clock |
 
+## Results
+
+Whole-chip average power of the final three-engine chip at 33.3 MHz, the clock its
+layout is checked at (typical corner, 1.2 V, 25 °C):
+
+| Scenario | ungated (µW) | round 1 (µW) | final, synthesised (µW) | **final, real layout (µW)** |
+|---|---|---|---|---|
+| idle | 8364 | 1057 | 237 | **978** |
+| uart_rx_idle | 8319 | 1047 | 236 | **977** |
+| uart_rx | 8308 | 1064 | 280 | **1058** |
+| uart_tx | 8316 | 1047 | 275 | **1057** |
+| three | 8165 | 1283 | 582 | **1556** |
+
+| Design | Synthesised cell area (µm²) |
+|---|---|
+| ungated | 527,774 |
+| round 1 | 418,022 |
+| final | 419,673 |
+
+What the scenarios are:
+
+* **idle**: out of reset, nothing loaded or running.
+* **uart_rx_idle**: one engine runs the UART receiver with sleep-on-WAIT, line idle.
+* **uart_rx**: one engine receives three back-to-back bytes at 115200 baud.
+* **uart_tx**: one engine sends three bytes at 115200 baud from its FIFO.
+* **three**: all three engines busy at once: an I2C controller at 98 kHz writing to a
+  device, a UART sending at 115200 baud, and WS2812 lights.
+
+What the numbers say:
+
+* **The chip as laid out uses about 1 mW, and about 1.6 mW while speaking three
+  protocols at once.** A UART byte costs about 92 nJ, whole chip included.
+* **That is at least 87% less than the same design without clock gating when one or no
+  engine is busy, and at least 80% less with all three busy.** "At least", because the
+  ungated design was only synthesised: its figure leaves out the clock tree it would
+  need, while the layout's figure includes one.
+* A sleeping engine costs nothing measurable: 977 µW with a UART receiver waiting for a
+  byte, 978 µW with nothing running.
+* Comparing synthesised designs with each other, gating saves 97% (93% with three
+  engines busy). That is the effect on the flip-flops, not on a finished chip.
+* What remains is mostly the clock tree and its gates: 839 of the 978 µW at idle. The tree has to
+  reach every clock gate, so most of it runs whether or not the gates are open. Any
+  further saving would have to come from there.
+* The second round of gating saves 78% of what round 1 left at idle, for no real change
+  in area.
+
 ## How it was measured
 
-`test/power/power.sh` runs the same measurement on three designs:
+`test/power/power.sh` runs the same measurement on four designs:
 
 * **ungated**: the engine, FIFO and LUT RTL from commit `2cbbb83`: flip-flop
   memories with enable multiplexers, no clock gates, sleep-on-WAIT already
   present. The top level and host interface are from `8da620e`, which differs
   from `2cbbb83` only in loop variable names.
-* **icg_scm**: round 1 (commit `8da620e`): the engine clock gates, latch
+* **round 1** (`icg_scm`, commit `8da620e`): the engine clock gates, latch
   memories and FIFO entry gates.
-* **gated**: the current RTL, which adds the second round of gates.
+* **final, synthesised** (`gated`): the current RTL, which adds the second round of gates.
+* **final, real layout** (`layout`): the placed and routed netlist from the official
+  build of this RTL, with its clock tree, hold buffers and extracted wiring.
 
 For each design it
 
-1. synthesises the 2-engine chip with yosys to IHP `sg13cmos5l` cells;
-2. simulates the gate-level netlist with Icarus and the PDK cell models in four
-   scenarios. Each scenario sets the chip up over the host link, then dumps a
+1. synthesises the three-engine chip with yosys to IHP `sg13cmos5l` cells (the layout
+   is used as it is);
+2. simulates the gate-level netlist with Icarus and the PDK cell models in each
+   scenario. Each scenario sets the chip up over the host link, then dumps a
    VCD of only a measured window with no host traffic. The scenarios check
-   their own UART data, so a broken netlist cannot report a good number;
-3. runs OpenSTA `report_power` on the VCD (typical corner, 1.2 V, 25 °C,
-   50 MHz).
+   what the chip sent and received, so a broken netlist cannot report a good number;
+3. runs OpenSTA `report_power` on the VCD (every pin's activity comes from the
+   simulation).
 
-These are synthesised netlists without a clock tree or wire parasitics. A clock
-tree would add buffers in front of every always-clocked flop, so it would add
-more power to the ungated design than to the gated one; leaving it out makes
-the comparison conservative.
+The simulation has no gate delays, so short glitches are not counted, and power in the
+I/O pads is not included. The figures have not been checked on silicon.
 
-## Results
-
-Whole-chip average power at 50 MHz, typical corner, 2 engines on the die (measured
-before the third engine was added; it is clock-gated the same way and not re-measured).
-(The layout is signed off at 33.3 MHz; power scales roughly with clock rate.)
-Energy per byte is whole-chip energy divided by the bytes moved in the window, at
-115200 baud with one engine working and the others loaded or idle.
-
-| Scenario | ungated (µW) | icg_scm (µW) | gated (µW) | gated vs ungated | energy / byte (gated) |
-|---|---|---|---|---|---|
-| idle | 8566 | 1259 | 302 | 96% lower | — |
-| uart_rx_idle | 8496 | 1245 | 300 | 96% lower | — |
-| uart_rx | 8480 | 1264 | 362 | 96% lower | 31.3 nJ (ungated 732.7 nJ) |
-| uart_tx | 8490 | 1241 | 354 | 96% lower | 30.8 nJ (ungated 736.9 nJ) |
-
-| Design | Synthesised cell area (µm²) |
-|---|---|
-| ungated | 357,812 |
-| icg_scm | 288,894 |
-| gated | 284,897 |
-
-What the scenarios are:
-
-* **idle**: out of reset, nothing loaded or running.
-* **uart_rx_idle**: engine 1 runs the UART receiver with sleep-on-WAIT, line idle.
-  In the gated design the sleeping engine adds nothing measurable over idle
-  (300 vs 302 µW).
-* **uart_rx**: engine 1 receives three back-to-back bytes at 115200 baud.
-* **uart_tx**: engine 0 sends three bytes at 115200 baud from its FIFO.
-
-What the numbers say:
-
-* Without gating the chip burns about 8.5 mW whatever it does. Every one of its
-  thousands of flip-flops is clocked 50 million times a second. In this measurement
-  (no wire parasitics) that flip-flop clocking is essentially all of its power.
-* Round 1 (engine clock gates and latch memories) cuts that by 85% and makes the
-  chip 19% smaller.
-* Round 2 (gating everything else that can be gated) takes another 76% off what
-  was left. The final design is **96% below the ungated one** in every scenario,
-  so a UART byte costs **about 31 nJ instead of about 0.73 µJ** (23x less), and the
-  chip is 20% smaller (285K vs 358K µm² of cells).
-* What remains is mostly the always-on input synchronisers and the SPI host
-  target, which must sample their pins every clock, plus leakage.
+An earlier version of this page gave 0.30-0.36 mW, for a two-engine chip at 50 MHz. Those
+were synthesised figures without a clock tree, so they were too low for a real chip.
 
 ## Reproduce
 
 ```bash
-test/power/power.sh                 # all scenarios, all three designs (30-60 minutes)
+test/power/power.sh --layout $PWD/runs/wokwi    # everything, with a finished layout (about 5 minutes on 8 cores)
 ```
 
 ```bash

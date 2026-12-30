@@ -59,9 +59,9 @@ clock up to 1.5% fast or slow.
 * **Side-set pins, autopush and autopull, event flags** shared by all engines.
 
 It is also frugal. Engines are clocked only on cycles where something can
-change, and a waiting engine sleeps. In gate-level simulation this uses 96% less
-power than the same design without it (about 0.30–0.36 mW instead of 8.5 mW at
-50 MHz, measured with two engines). See [docs/energy.md](docs/energy.md).
+change, and a waiting engine sleeps. Simulating the real layout at 33.3 MHz gives about
+1 mW, and 1.6 mW while speaking I2C, UART and WS2812 at once. The same design without
+clock gating would use over 8 mW. See [docs/energy.md](docs/energy.md).
 
 ## How we know it works
 

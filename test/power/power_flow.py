@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Energy measurement: the clock-gated design against the same design without clock gating.
 
-    test/power/power.sh [--layout RUN_DIR] [scenario ...]
+    test/power/power.sh [--layout RUN_DIR] [--jobs N] [scenario ...]
 
 For each design the flow
-  1. synthesises the 4-engine chip with yosys to IHP sg13cmos5l cells,
+  1. synthesises the 3-engine chip with yosys to IHP sg13cmos5l cells,
   2. runs the gate-level netlist through each scenario in tb_power.py (Icarus +
      the PDK's cell models), dumping a VCD of only the measured window,
-  3. asks OpenSTA for average power from that VCD (typical corner, 1.2 V, 25 C).
+  3. asks OpenSTA for average power from that VCD (typical corner, 1.2 V, 25 C,
+     33.3 MHz: the clock the layout is checked at).
+
+Every (design, scenario) pair runs on its own, N at a time.
 
 Designs (see DESIGNS): ungated (no clock gates, flip-flop memories; sleep-on-WAIT
 already present), icg_scm (round 1: engine clock gates, latch memories, FIFO entry
@@ -23,11 +26,11 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-import sys
-
-from cocotb_tools.runner import get_runner
+from cocotb_tools.runner import get_results, get_runner
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -39,7 +42,7 @@ LIB = PDK / "libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.li
 CELLS = [PDK / "libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_stdcell.v"]
 CELLS += [p for p in [PDK / "libs.ref/sg13cmos5l_stdcell/verilog/sg13cmos5l_udp.v"] if p.exists()]
 TOP = "tt_um_lolrekkles_protoemu"
-NE = 2           # engines in every design (older commits default to 4)
+NE = 3           # engines in every design (older commits default to 4)
 FILES = ["project.v", "pe_spi_target.v", "pe_host.v", "pe_engine.v", "pe_fifo.v", "pe_lut8.v",
          "pe_icg.v", "pe_scm.v"]
 # design -> {file: commit} (None = working tree); files absent from a design are left out
@@ -54,8 +57,8 @@ DESIGNS = {
     # host decoder and global registers
     "gated": {f: None for f in FILES},
 }
-SCENARIOS = ["idle", "uart_rx_idle", "uart_rx", "uart_tx"]
-CLK_NS = 20.0
+SCENARIOS = ["idle", "uart_rx_idle", "uart_rx", "uart_tx", "three"]
+CLK_NS = 30
 
 
 def sh(cmd, **kw):
@@ -113,22 +116,38 @@ def vcd_runner():
     return VcdIcarus()
 
 
-def simulate(design: str, netlist: Path, scenarios: list[str]) -> dict:
-    runner = vcd_runner()
+def build(design: str, netlist: Path) -> None:
+    vcd_runner().build(sources=[*CELLS, netlist, HERE / "pwr_tb.v"], hdl_toplevel="pwr_tb",
+                       build_dir=BUILD / design / "sim", timescale=("1ns", "1ps"), defines={"FUNCTIONAL": 1},
+                       always=True)
+
+
+def simulate(design: str, scenario: str) -> dict:
     bdir = BUILD / design / "sim"
-    runner.build(sources=[*CELLS, netlist, HERE / "pwr_tb.v"], hdl_toplevel="pwr_tb",
-                 build_dir=bdir, timescale=("1ns", "1ps"), defines={"FUNCTIONAL": 1},
-                 always=True)
-    meta = {}
-    for s in scenarios:
-        vcd, mfile = bdir / f"{s}.vcd", bdir / f"{s}.json"
-        for p in (vcd, mfile):
-            p.unlink(missing_ok=True)
-        runner.test(hdl_toplevel="pwr_tb", test_module="tb_power", build_dir=bdir,
-                    test_dir=bdir, plusargs=[f"+vcd={vcd}"],
-                    extra_env={"POWER_SCENARIO": s, "POWER_META": str(mfile)})
-        meta[s] = json.loads(mfile.read_text()) | {"vcd": str(vcd)}
-    return meta
+    tdir = bdir / scenario
+    tdir.mkdir(parents=True, exist_ok=True)
+    vcd, mfile = tdir / f"{scenario}.vcd", tdir / "meta.json"
+    for p in (vcd, mfile):
+        p.unlink(missing_ok=True)
+    results = vcd_runner().test(hdl_toplevel="pwr_tb", hdl_toplevel_lang="verilog", test_module="tb_power",
+                                build_dir=bdir, test_dir=tdir, plusargs=[f"+vcd={vcd}"],
+                                extra_env={"POWER_SCENARIO": scenario, "POWER_META": str(mfile),
+                                           "POWER_CLK_NS": str(CLK_NS)})
+    ran, failed = get_results(results)
+    assert ran == 1 and failed == 0, f"{design}/{scenario}: the netlist did not do its job"
+    return json.loads(mfile.read_text()) | {"vcd": str(vcd)}
+
+
+def measure(design: str, netlist: Path, spef: Path | None, scenario: str) -> dict:
+    m = simulate(design, scenario)
+    p = power(netlist, m["vcd"], spef)
+    Path(m["vcd"]).unlink()                      # hundreds of MB; the power report stays
+    t = m["clks"] * CLK_NS * 1e-9
+    r = {"power_W": p, "window_s": t, "bytes": m["bytes"]}
+    if m["bytes"]:
+        r["energy_per_byte_J"] = p["total"] * t / m["bytes"]
+    print(f"{design}/{scenario}: {p['total'] * 1e6:.0f} uW", flush=True)
+    return r
 
 
 def power(netlist: Path, vcd: str, spef: Path | None = None) -> dict:
@@ -158,42 +177,34 @@ report_power -digits 6
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--layout", type=Path, help="hardened run dir (runs/wokwi) of the gated design")
+    ap.add_argument("--jobs", type=int, default=4, help="simulations at a time (about 0.5 GB of memory each)")
     ap.add_argument("scenarios", nargs="*", default=SCENARIOS)
     args = ap.parse_args()
 
-    results = {}
-    designs = [(d, None, None) for d in DESIGNS]
-    if args.layout:
-        nl = next((args.layout / "final/nl").glob("*.nl.v"))
-        spef = next((args.layout / "final/spef/nom").glob("*.spef"), None)
-        designs.append(("layout", nl, spef))
-    for design, nl, spef in designs:
-        if nl is None:
-            nl = synth(design)
-        meta = simulate(design, nl, args.scenarios)
-        results[design] = {"area_um2": area(design) if design in DESIGNS else None, "scenarios": {}}
-        for s, m in meta.items():
-            p = power(nl, m["vcd"], spef)
-            t = m["clks"] * CLK_NS * 1e-9
-            r = {"power_W": p, "window_s": t, "bytes": m["bytes"]}
-            if m["bytes"]:
-                r["energy_per_byte_J"] = p["total"] * t / m["bytes"]
-            results[design]["scenarios"][s] = r
+    with ProcessPoolExecutor(args.jobs) as pool:
+        designs = {d: (nl, None) for d, nl in zip(DESIGNS, pool.map(synth, DESIGNS))}
+        if args.layout:
+            designs["layout"] = (next((args.layout / "final/nl").glob("*.nl.v")).resolve(),
+                                 next((args.layout / "final/spef/nom").glob("*.spef")).resolve())
+        list(pool.map(build, designs, [nl for nl, _ in designs.values()]))
+        jobs = {(d, s): pool.submit(measure, d, nl, spef, s) for d, (nl, spef) in designs.items() for s in args.scenarios}
+        results = {d: {"area_um2": area(d) if d in DESIGNS else None,
+                       "scenarios": {s: jobs[d, s].result() for s in args.scenarios}} for d in designs}
     (HERE / "results.json").write_text(json.dumps(results, indent=2))
     write_md(results)
 
 
 def write_md(results: dict):
     ds = list(results)
-    rows = ["| Scenario | " + " | ".join(f"{d} (µW)" for d in ds) + " | gated vs ungated | energy / byte (gated) |",
+    last = ds[-1]                                # the layout if it was measured, else the gated netlist
+    rows = ["| Scenario | " + " | ".join(f"{d} (µW)" for d in ds) + f" | {last} vs ungated | energy / byte ({last}) |",
             "|---|" + "---|" * len(ds) + "---|---|"]
-    for s in results["gated"]["scenarios"]:
+    for s in results[last]["scenarios"]:
         pw = {d: results[d]["scenarios"][s]["power_W"]["total"] * 1e6 for d in ds}
-        e = results["gated"]["scenarios"][s].get("energy_per_byte_J")
-        eu = results["ungated"]["scenarios"][s].get("energy_per_byte_J")
+        e = results[last]["scenarios"][s].get("energy_per_byte_J")
         rows.append(f"| {s} | " + " | ".join(f"{pw[d]:.0f}" for d in ds)
-                    + f" | {100 * (1 - pw['gated'] / pw['ungated']):.0f}% lower | "
-                    + (f"{e * 1e9:.1f} nJ (ungated {eu * 1e9:.1f} nJ)" if e else "—") + " |")
+                    + f" | {100 * (1 - pw[last] / pw['ungated']):.0f}% lower | "
+                    + (f"{e * 1e9:.0f} nJ" if e else "—") + " |")
     rows += ["", "| Design | Synthesised cell area (µm²) |", "|---|---|"]
     for d in ds:
         if results[d]["area_um2"]:

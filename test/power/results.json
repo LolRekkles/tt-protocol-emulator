@@ -1,166 +1,269 @@
 {
   "ungated": {
-    "area_um2": 357811.5492,
+    "area_um2": 527774.4486,
     "scenarios": {
       "idle": {
         "power_W": {
-          "sequential": 0.008563967,
-          "combinational": 2.370132e-06,
+          "sequential": 0.00836083,
+          "combinational": 3.503008e-06,
           "clock": 0.0,
           "macro": 0.0,
           "pad": 0.0,
-          "total": 0.008566338
+          "total": 0.008364333
         },
-        "window_s": 0.00026040000000000004,
+        "window_s": 0.000261,
         "bytes": 0
       },
       "uart_rx_idle": {
         "power_W": {
-          "sequential": 0.008493252,
-          "combinational": 2.399272e-06,
+          "sequential": 0.008315185,
+          "combinational": 3.5387e-06,
           "clock": 0.0,
           "macro": 0.0,
           "pad": 0.0,
-          "total": 0.008495652
+          "total": 0.008318724
         },
-        "window_s": 0.00026040000000000004,
+        "window_s": 0.000261,
         "bytes": 0
       },
       "uart_rx": {
         "power_W": {
-          "sequential": 0.008471341,
-          "combinational": 9.133502e-06,
+          "sequential": 0.00829889,
+          "combinational": 9.173453e-06,
           "clock": 0.0,
           "macro": 0.0,
           "pad": 0.0,
-          "total": 0.008480474
+          "total": 0.008308062
         },
         "window_s": 0.0002592,
         "bytes": 3,
-        "energy_per_byte_J": 7.327129536000001e-07
+        "energy_per_byte_J": 7.178165567999999e-07
       },
       "uart_tx": {
         "power_W": {
-          "sequential": 0.00848099,
-          "combinational": 8.851663e-06,
+          "sequential": 0.00830722,
+          "combinational": 9.110516e-06,
           "clock": 0.0,
           "macro": 0.0,
           "pad": 0.0,
-          "total": 0.008489842
+          "total": 0.008316331
         },
-        "window_s": 0.00026040000000000004,
+        "window_s": 0.000261,
         "bytes": 3,
-        "energy_per_byte_J": 7.369182856e-07
+        "energy_per_byte_J": 7.23520797e-07
+      },
+      "three": {
+        "power_W": {
+          "sequential": 0.008117132,
+          "combinational": 4.768119e-05,
+          "clock": 0.0,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.008164811
+        },
+        "window_s": 0.000111,
+        "bytes": 0
       }
     }
   },
   "icg_scm": {
-    "area_um2": 288894.1356,
+    "area_um2": 418022.1486,
     "scenarios": {
       "idle": {
         "power_W": {
-          "sequential": 0.001177726,
-          "combinational": 1.984781e-06,
-          "clock": 7.953518e-05,
+          "sequential": 0.0009745784,
+          "combinational": 2.843374e-06,
+          "clock": 7.95538e-05,
           "macro": 0.0,
           "pad": 0.0,
-          "total": 0.001259244
+          "total": 0.001056968
         },
-        "window_s": 0.00026040000000000004,
+        "window_s": 0.000261,
         "bytes": 0
       },
       "uart_rx_idle": {
         "power_W": {
-          "sequential": 0.001163146,
-          "combinational": 1.993909e-06,
-          "clock": 7.953518e-05,
+          "sequential": 0.0009648679,
+          "combinational": 2.858829e-06,
+          "clock": 7.95538e-05,
           "macro": 0.0,
           "pad": 0.0,
-          "total": 0.001244673
+          "total": 0.001047274
         },
-        "window_s": 0.00026040000000000004,
+        "window_s": 0.000261,
         "bytes": 0
       },
       "uart_rx": {
         "power_W": {
-          "sequential": 0.001175498,
-          "combinational": 7.545058e-06,
-          "clock": 8.067696e-05,
+          "sequential": 0.0009759586,
+          "combinational": 7.059538e-06,
+          "clock": 8.061445e-05,
           "macro": 0.0,
           "pad": 0.0,
-          "total": 0.001263718
+          "total": 0.001063625
         },
         "window_s": 0.0002592,
         "bytes": 3,
-        "energy_per_byte_J": 1.091852352e-07
+        "energy_per_byte_J": 9.189719999999999e-08
       },
       "uart_tx": {
         "power_W": {
-          "sequential": 0.001152921,
-          "combinational": 8.198856e-06,
-          "clock": 7.989837e-05,
+          "sequential": 0.0009597047,
+          "combinational": 6.953866e-06,
+          "clock": 7.992158e-05,
           "macro": 0.0,
           "pad": 0.0,
-          "total": 0.001241016
+          "total": 0.001046574
         },
-        "window_s": 0.00026040000000000004,
+        "window_s": 0.000261,
         "bytes": 3,
-        "energy_per_byte_J": 1.0772018880000002e-07
+        "energy_per_byte_J": 9.1051938e-08
+      },
+      "three": {
+        "power_W": {
+          "sequential": 0.001142473,
+          "combinational": 4.396038e-05,
+          "clock": 9.625327e-05,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.001282676
+        },
+        "window_s": 0.000111,
+        "bytes": 0
       }
     }
   },
   "gated": {
-    "area_um2": 284897.277,
+    "area_um2": 419672.6478,
     "scenarios": {
       "idle": {
         "power_W": {
-          "sequential": 0.0001994639,
-          "combinational": 1.961925e-06,
-          "clock": 0.0001006363,
+          "sequential": 0.0001339882,
+          "combinational": 2.913403e-06,
+          "clock": 0.0001001186,
           "macro": 0.0,
           "pad": 0.0,
-          "total": 0.0003020629
+          "total": 0.0002370213
         },
-        "window_s": 0.00026040000000000004,
+        "window_s": 0.000261,
         "bytes": 0
       },
       "uart_rx_idle": {
         "power_W": {
-          "sequential": 0.0001972326,
-          "combinational": 1.97157e-06,
-          "clock": 0.0001006363,
+          "sequential": 0.000132511,
+          "combinational": 2.92636e-06,
+          "clock": 0.0001001186,
           "macro": 0.0,
           "pad": 0.0,
-          "total": 0.0002998412
+          "total": 0.0002355571
         },
-        "window_s": 0.00026040000000000004,
+        "window_s": 0.000261,
         "bytes": 0
       },
       "uart_rx": {
         "power_W": {
-          "sequential": 0.0002488314,
-          "combinational": 8.051279e-06,
-          "clock": 0.0001054522,
+          "sequential": 0.0001686546,
+          "combinational": 7.922232e-06,
+          "clock": 0.0001034485,
           "macro": 0.0,
           "pad": 0.0,
-          "total": 0.0003623355
+          "total": 0.0002800263
         },
         "window_s": 0.0002592,
         "bytes": 3,
-        "energy_per_byte_J": 3.13057872e-08
+        "energy_per_byte_J": 2.419427232e-08
       },
       "uart_tx": {
         "power_W": {
-          "sequential": 0.0002396462,
-          "combinational": 9.03373e-06,
-          "clock": 0.0001056201,
+          "sequential": 0.00016244,
+          "combinational": 9.002506e-06,
+          "clock": 0.0001035641,
           "macro": 0.0,
           "pad": 0.0,
-          "total": 0.0003543008
+          "total": 0.0002750076
         },
-        "window_s": 0.00026040000000000004,
+        "window_s": 0.000261,
         "bytes": 3,
-        "energy_per_byte_J": 3.0753309440000006e-08
+        "energy_per_byte_J": 2.39256612e-08
+      },
+      "three": {
+        "power_W": {
+          "sequential": 0.0004080845,
+          "combinational": 4.751713e-05,
+          "clock": 0.0001260978,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.0005816999
+        },
+        "window_s": 0.000111,
+        "bytes": 0
+      }
+    }
+  },
+  "layout": {
+    "area_um2": null,
+    "scenarios": {
+      "idle": {
+        "power_W": {
+          "sequential": 0.0001339881,
+          "combinational": 4.969295e-06,
+          "clock": 0.0008392973,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.0009782445
+        },
+        "window_s": 0.000261,
+        "bytes": 0
+      },
+      "uart_rx_idle": {
+        "power_W": {
+          "sequential": 0.000132511,
+          "combinational": 4.978004e-06,
+          "clock": 0.0008392973,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.0009767772
+        },
+        "window_s": 0.000261,
+        "bytes": 0
+      },
+      "uart_rx": {
+        "power_W": {
+          "sequential": 0.0001694119,
+          "combinational": 1.6944e-05,
+          "clock": 0.0008720509,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.001058398
+        },
+        "window_s": 0.0002592,
+        "bytes": 3,
+        "energy_per_byte_J": 9.144558720000001e-08
+      },
+      "uart_tx": {
+        "power_W": {
+          "sequential": 0.0001634914,
+          "combinational": 1.640032e-05,
+          "clock": 0.00087684,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.001056724
+        },
+        "window_s": 0.000261,
+        "bytes": 3,
+        "energy_per_byte_J": 9.193498799999999e-08
+      },
+      "three": {
+        "power_W": {
+          "sequential": 0.0004113895,
+          "combinational": 9.125904e-05,
+          "clock": 0.00105366,
+          "macro": 0.0,
+          "pad": 0.0,
+          "total": 0.001556301
+        },
+        "window_s": 0.000111,
+        "bytes": 0
       }
     }
   }
