@@ -20,6 +20,7 @@ from models.ps2_device import Ps2Device
 from models.swd_target import SwdTarget
 from models.spi_device import SpiDevice
 from models.uart_model import uart_receive, uart_send
+from models.usb_keyboard import DEVICE_DESC, UsbKeyboard
 from pasm import assemble_file
 
 PROG = Path(__file__).resolve().parents[2] / "programs"
@@ -918,6 +919,117 @@ async def can_500k_from_a_30mhz_clock(dut):
     """The same with the dividers for a 30 MHz chip clock: CLKDIV 6, 60 clocks per bit.
     (33.3 MHz has no whole divider for the standard CAN rates.)"""
     await can_case(dut, 6, 60)
+
+
+# --------------------------------------------------------- low-speed USB host
+class UsbHost:
+    """What the host processor does with usb_ls_host: control transfers and polling."""
+
+    def __init__(self, c: Chip, e: int):
+        self.c, self.e, self.addr = c, e, 0
+
+    async def bus_reset(self, clks: int):
+        """SE0: pause the engine (a running one would overwrite POE), then drive both lines low."""
+        run = self.c.run_mask
+        await self.c.stop([self.e])
+        lut3 = await self.c.eread(self.e, isa.E_LUT + 3)
+        await self.c.ewrite(self.e, isa.E_LUT + 3, 0)
+        await self.c.ewrite(self.e, isa.E_POE, 0xC0)
+        await ClockCycles(self.c.dut.clk, clks)
+        await self.c.ewrite(self.e, isa.E_POE, 0)
+        await self.c.ewrite(self.e, isa.E_LUT + 3, lut3)
+        self.c.run_mask = run
+        await self.c.host.write(isa.G_CTRL, run)      # go on where it was: no restart pulse
+
+    async def transact(self, words: list[int]) -> tuple[int | None, bytes, bool]:
+        """Queue one transaction and return the reply once the engine is idle again."""
+        for w in words:                          # back to back: no polling needed (see the program)
+            await self.c.ewrite(self.e, isa.E_TXFIFO, w)
+        got = []
+        for _ in range(200):
+            st = await self.c.status(self.e)
+            if not st & (1 << 12):
+                got.append(await self.c.eread(self.e, isa.E_RXFIFO))
+            elif st & (1 << 17) and st >> 24 == 0 and st & (1 << 4):
+                return drv.usb_reply(got)
+        raise AssertionError("the engine never became idle")
+
+    async def setup(self, request: bytes) -> int | None:
+        return (await self.transact(drv.usb_out_words(self.addr, 0, request, drv.USB_DATA0, setup=True)))[0]
+
+    async def control_in(self, request: bytes) -> bytes:
+        assert await self.setup(request) == drv.USB_ACK
+        want, data, pid = request[6], b"", drv.USB_DATA1
+        while len(data) < want:
+            got, d, good = await self.transact(drv.usb_in_words(self.addr, 0))
+            assert got == pid and good, (got, d, good)
+            data += d
+            pid ^= drv.USB_DATA0 ^ drv.USB_DATA1
+            if len(d) < 8:
+                break
+        assert (await self.transact(drv.usb_out_words(self.addr, 0, b"", drv.USB_DATA1)))[0] == drv.USB_ACK
+        return data
+
+    async def control_none(self, request: bytes) -> None:
+        assert await self.setup(request) == drv.USB_ACK
+        assert await self.transact(drv.usb_in_words(self.addr, 0)) == (drv.USB_DATA1, b"", True)
+
+
+async def usb_case(dut, ppm: float):
+    c = await chip_up(dut)
+    c.bus.set_pull(7, 1)                          # the keyboard's pull-up on D- (D+ is pulled down)
+    kb = UsbKeyboard(dut.clk, c.bus.level, c.bus.drive, dp=6, dm=7, ppm=ppm)
+    cocotb.start_soon(kb.run())
+    await c.load(0, prog("usb_ls_host"))
+    await c.start([0])
+    h = UsbHost(c, 0)
+    await h.bus_reset(400)
+    assert kb.log == ["RESET"], kb.log
+    # nobody at address 9: no reply, and the queued ACK must not be sent
+    h.addr = 9
+    assert await h.transact(drv.usb_in_words(9, 0)) == (None, b"", False)
+    h.addr = 0
+    # enumeration, as an operating system does it
+    get_desc = bytes([0x80, 6, 0, 1, 0, 0])
+    assert await h.control_in(get_desc + bytes([8, 0])) == DEVICE_DESC[:8]
+    await h.control_none(bytes([0x00, 5, 0x55, 0, 0, 0, 0, 0]))
+    h.addr = 0x55
+    assert await h.control_in(get_desc + bytes([18, 0])) == DEVICE_DESC
+    assert await h.setup(bytes([0x80, 6, 0, 0x22, 0, 0, 8, 0])) == drv.USB_STALL
+    await h.control_none(bytes([0x00, 9, 1, 0, 0, 0, 0, 0]))
+    assert kb.config == 1
+    await c.ewrite(0, isa.E_TXFIFO, drv.USB_KEEPALIVE_WORD)
+    # poll the keyboard: nothing (NAK, and no ACK from us), then reports, one ACK lost on the way.
+    # The all-ones and all-zeros reports need the most and the fewest stuffed bits.
+    assert await h.transact(drv.usb_in_words(0x55, 1)) == (drv.USB_NAK, b"", True)
+    reports = [bytes([2, 0, 4, 0, 0, 0, 0, 0]), b"\xff" * 8, bytes(8)]
+    kb.reports = list(reports)
+    assert await h.transact(drv.usb_in_words(0x55, 1)) == (drv.USB_DATA0, reports[0], True)
+    kb.drop_next_ack = True
+    assert await h.transact(drv.usb_in_words(0x55, 1)) == (drv.USB_DATA1, reports[1], True)
+    assert await h.transact(drv.usb_in_words(0x55, 1)) == (drv.USB_DATA1, reports[1], True), "resent: same toggle"
+    assert await h.transact(drv.usb_in_words(0x55, 1)) == (drv.USB_DATA0, reports[2], True)
+    assert kb.reports == []
+    # a damaged packet is reported as bad
+    kb.reports, kb.corrupt_next = [reports[0]], True
+    pid, _, good = await h.transact(drv.usb_in_words(0x55, 1))
+    assert pid == drv.USB_DATA1 and not good
+    assert kb.errors == [], kb.errors[:5]
+
+
+@cocotb.test()
+async def usb_keyboard_enumerates(dut):
+    await usb_case(dut, 0)
+
+
+@cocotb.test()
+async def usb_keyboard_with_a_fast_clock(dut):
+    await usb_case(dut, -15000)                   # 1.5 %, the most the specification allows
+
+
+@cocotb.test()
+async def usb_keyboard_with_a_slow_clock(dut):
+    await usb_case(dut, 15000)
 
 
 # ------------------------------------------------------- all three engines

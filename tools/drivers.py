@@ -251,3 +251,98 @@ def can_result(readback: int, status: int, checked: int, unchecked: int) -> tupl
     if status == 0xFFFF_FFFF:
         return ((readback >> (unchecked - 1)) & 1) == 0, None
     return False, checked - 1 - status
+
+
+# ---- usb_ls_host: low-speed USB packets, NRZI-coded and stuffed on the host.
+# The line is described by D+ alone: 0 = J (idle), 1 = K.
+USB_OUT, USB_IN, USB_SETUP = 0xE1, 0x69, 0x2D
+USB_DATA0, USB_DATA1 = 0xC3, 0x4B
+USB_ACK, USB_NAK, USB_STALL = 0xD2, 0x5A, 0x1E
+
+
+def _lsb_first(data: bytes) -> list[int]:
+    return [(byte >> i) & 1 for byte in data for i in range(8)]
+
+
+def _usb_crc(bits: list[int], width: int, poly: int) -> list[int]:
+    """CRC bits in the order they are sent (complemented, high bit first)."""
+    crc = (1 << width) - 1
+    for b in bits:
+        crc = (crc << 1 ^ (poly if b ^ (crc >> (width - 1)) else 0)) & ((1 << width) - 1)
+    return [1 - (crc >> i & 1) for i in range(width - 1, -1, -1)]
+
+
+def usb_line(payload: list[int]) -> list[int]:
+    """SYNC + payload bits, stuffed and NRZI-coded: the D+ level of every bit time."""
+    out, level, ones = [], 0, 0
+    for b in [0] * 7 + [1] + payload:
+        level ^= 1 - b
+        out.append(level)
+        ones = ones + 1 if b else 0
+        if ones == 6:                       # a 0 after six 1s keeps edges on the line
+            level ^= 1
+            out.append(level)
+            ones = 0
+    return out
+
+
+def usb_tx_words(line: list[int], reply: bool) -> list[int]:
+    """One packet for the engine: [bit times - 1 (7 bits), wait for a reply (1 bit)], then
+    the levels. The engine adds the EOP. A packet that waits for a reply must be
+    followed by one more word: the packet sent if that reply carries data (USB_ACK_WORD)."""
+    assert 1 <= len(line) <= 128
+    bits = [(len(line) - 1) >> i & 1 for i in range(6, -1, -1)] + [int(reply)] + line
+    return [sum(b << (31 - j) for j, b in enumerate(bits[i:i + 32])) for i in range(0, len(bits), 32)]
+
+
+(USB_ACK_WORD,) = usb_tx_words(usb_line(_lsb_first(bytes([USB_ACK]))), False)
+(USB_KEEPALIVE_WORD,) = usb_tx_words([0], False)     # just an EOP: once per ms, or the device suspends
+
+
+def usb_token(pid: int, addr: int, endpoint: int) -> list[int]:
+    bits = [addr >> i & 1 for i in range(7)] + [endpoint >> i & 1 for i in range(4)]
+    return usb_line(_lsb_first(bytes([pid])) + bits + _usb_crc(bits, 5, 0x05))
+
+
+def usb_data(pid: int, data: bytes) -> list[int]:
+    bits = _lsb_first(data)
+    return usb_line(_lsb_first(bytes([pid])) + bits + _usb_crc(bits, 16, 0x8005))
+
+
+def usb_in_words(addr: int, endpoint: int) -> list[int]:
+    """IN transaction (3 words, so it fits the FIFO): the engine ACKs by itself if data comes."""
+    return usb_tx_words(usb_token(USB_IN, addr, endpoint), True) + [USB_ACK_WORD]
+
+
+def usb_out_words(addr: int, endpoint: int, data: bytes, data_pid: int, setup: bool = False) -> list[int]:
+    """OUT or SETUP transaction: token, data packet, then wait for the handshake."""
+    return (usb_tx_words(usb_token(USB_SETUP if setup else USB_OUT, addr, endpoint), False)
+            + usb_tx_words(usb_data(data_pid, data), True) + [USB_ACK_WORD])
+
+
+def usb_reply(words: list[int]) -> tuple[int | None, bytes, bool]:
+    """(PID or None if nothing came, data, good?) from the words of one reply.
+
+    They hold the D+ level of every bit time, then a 0, a 1 (the end mark) and zeros."""
+    bits = [w >> i & 1 for w in words for i in range(31, -1, -1)]
+    if 1 not in bits:
+        return None, b"", False
+    line = bits[:len(bits) - 1 - bits[::-1].index(1) - 1]
+    raw = [int(a == b) for a, b in zip([0] + line, line)]
+    if 1 not in raw:
+        return None, b"", False
+    out, ones, good = [], 1, True
+    it = iter(raw[raw.index(1) + 1:])       # SYNC ends with the first 1
+    for b in it:
+        out.append(b)
+        ones = ones + 1 if b else 0
+        if ones == 6:
+            good &= next(it, 0) == 0
+            ones = 0
+    data = bytes(sum(b << j for j, b in enumerate(out[i:i + 8])) for i in range(0, len(out) - 7, 8))
+    if not data or len(out) % 8 or (data[0] ^ data[0] >> 4) & 15 != 15:
+        return None, b"", False
+    if data[0] in (USB_DATA0, USB_DATA1):
+        good &= len(data) >= 3 and _usb_crc(out[8:-16], 16, 0x8005) == out[-16:]
+        return data[0], data[1:-2], good
+    return data[0], b"", good and len(data) == 1
