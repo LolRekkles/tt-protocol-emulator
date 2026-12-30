@@ -1,5 +1,5 @@
 """Protocol Emulator ISA: encoding tables and register map shared by the assembler,
-the reference model, the loaders and the tests. docs/isa.md is the human version."""
+the reference model, the loaders and the tests. docs/reference.md is the human version."""
 
 # ---------------------------------------------------------------- instruction
 # [15:13] opcode  [12:8] side-set + delay  [7:0] operands

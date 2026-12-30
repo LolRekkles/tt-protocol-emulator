@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Protocol Emulator playground</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Protocol Emulator playground</h1>
+  <p>Three small engines on one chip speak whatever protocol their program describes. Pick one, change the program or the data, and see what happens on the pins.</p>
+</header>
+
+<main>
+  <div id="demos" role="group" aria-label="Protocol"></div>
+
+  <section id="scope" aria-label="Pins over time">
+    <div class="bar">
+      <p id="about"></p>
+      <form id="input" autocomplete="off"></form>
+    </div>
+    <p id="result" role="status"></p>
+    <canvas id="wave" tabindex="0" aria-label="Waveform. Left and right arrow keys move the time marker one clock; hold Shift for one hundred."></canvas>
+    <div class="bar">
+      <p id="moment"></p>
+      <div class="zoom">
+        <button type="button" id="in">Zoom in</button>
+        <button type="button" id="out">Zoom out</button>
+        <button type="button" id="all">Show all</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="engines" aria-label="Engine programs"></section>
+</main>
+
+<footer>
+  <p>This page runs a clock-by-clock model of the chip, written in JavaScript. It is tested against the project's Python model with random programs, and that model is tested against the chip's Verilog the same way, on every clock. The link to the host processor is shown as instant; on the chip it is a 4-wire SPI bus.</p>
+</footer>
+<script src="pasm.js"></script>
+<script src="engine.js"></script>
+<script src="demos.js"></script>
+<script src="programs.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>

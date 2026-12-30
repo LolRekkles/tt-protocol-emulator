@@ -15,7 +15,7 @@ A host (microcontroller or PC adapter) loads programs and moves data over a
               └─────┬──────────┬───────────────┬───┘
                     │          │               │ global regs (ID, run mask,
               ┌─────▼───┐┌─────▼───┐           │  events, pins)
-              │engine 0 ││engine 1 │           │
+              │engine 0 ││engine 1 │ engine 2  │
               │ imem 32x16 latch SCM, TX/RX FIFO 4x32
               │ X Y ISR OSR, divider, 8 x LUT4 helper
               └────┬────┘└────┬────┘
@@ -57,6 +57,8 @@ are for 50 MHz; pass `-D CLKDIV=...` to `pasm.py` for other clocks. At 33.3 MHz:
 | `ps2_rx` | `CLKDIV=167` | 5 us ticks |
 | `spi_ctrl`, `jtag`, `swd` | same dividers as at 50 MHz | clock = f_clk / (4 x CLKDIV): a third slower than at 50 MHz |
 | `can` | none | no whole divider gives a standard CAN rate at 33.3 MHz. Run the chip at 30 MHz: `CLKDIV=6` is 500 kbit/s, 12 is 250, 24 is 125 |
+| `usb_ls_host` | none | needs a multiple of 15 MHz: run the chip at 30 MHz with the default `CLKDIV=2` |
+| `i2c_target` | `CLKDIV=1` (the default) | the bus controller sets the speed: 100 or 400 kHz |
 
 ## Host link (SPI mode 0, MSB first, SCK ≤ clk/8)
 
@@ -76,7 +78,7 @@ host check that the link works. Address bits `[14:8]` are the page (0 = global,
 | 0x00 | ID | R | `0x50450001` |
 | 0x01 | SCRATCH | RW | free for link tests |
 | 0x02 | CAPS | R | `{VERSION=1, LUTs=8, FIFO depth=4, imem=32, engines}` |
-| 0x03 | CTRL | RW | write: [1:0] run mask, [9:8] restart pulse per engine; read: run mask |
+| 0x03 | CTRL | RW | write: [2:0] run mask, [10:8] restart pulse per engine; read: run mask |
 | 0x04 | ACTIVE | R | engines running and not asleep (the clock-gate status) |
 | 0x05 | EVENTS | RW | 8 shared flags; write [7:0] set, [15:8] clear; set wins |
 | 0x06 | PINS_IN | R | synchronised pin values |
@@ -169,9 +171,11 @@ engine (pin mask last, so the engine never drives pins with half a config).
 | `i2c_ctrl.pasm` | SDA P0, SCL P1 | I2C controller, 100/400 kHz, clock stretching, bus timeout |
 | `ws2812.pasm` | DIN P12 | WS2812 / NeoPixel LED strip |
 | `quadrature.pasm` | A P17, B P18 | quadrature decoder (LUT state machine), count in X |
+| `i2c_target.pasm` | SDA P2, SCL P3 | I2C target: matches its 7-bit address and ACKs alone, then one FIFO word per byte with clock stretching |
 | `spi_target.pasm` | SCK P17, CS P18, MOSI P19, MISO P13 | SPI target (peripheral) |
 | `jtag.pasm` | TCK P12, TMS P13, TDI P14, TDO P15 | JTAG (IEEE 1149.1) scan of any length: host sends TMS/TDI pairs, gets TDO back |
 | `swd.pasm` | SWDIO P2, SWCLK P3 | Arm SWD: driven and read phases with turnaround; host builds requests and checks ACK/parity |
 | `onewire.pasm` | DQ P4 (pull-up) | 1-Wire: reset/presence and byte read/write slots at standard speed |
 | `ps2_rx.pasm` | CLK P5, DATA P6 (pull-ups) | PS/2 keyboard/mouse receiver, sleeps while idle, drops a cut-short frame on timeout |
 | `can.pasm` | TXD P10, RXD P17 (transceiver) | CAN 2.0A transmitter with bitwise arbitration: stops on lost arbitration or bit error, reads back the ACK |
+| `usb_ls_host.pasm` | D+ P6, D- P7 (15 kΩ pull-downs) | low-speed USB host: sends packets, receives the reply with clock recovery, ACKs data by itself. 30 MHz clock |

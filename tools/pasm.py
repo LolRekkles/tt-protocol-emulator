@@ -7,7 +7,7 @@
 A program assembles to an `Image`: 32 instruction words plus the engine
 configuration registers (clock divider, pin windows, shift control, LUTs...).
 `Image.writes()` gives the (offset, value) register writes that load it.
-See docs/isa.md for the language.
+See docs/reference.md for the language.
 """
 from __future__ import annotations
 

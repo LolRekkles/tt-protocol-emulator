@@ -1,6 +1,6 @@
 """Cycle-accurate reference model of one Protocol Emulator engine (pe_engine.v).
 
-Written from docs/isa.md. The model advances one *system clock* per `clock()`
+Written from docs/reference.md. The model advances one *system clock* per `clock()`
 call, so random differential tests can compare it with the RTL every cycle.
 
     m = EngineModel()

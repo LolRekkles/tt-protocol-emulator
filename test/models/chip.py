@@ -3,8 +3,9 @@
 - `PinBus`: owns ui_in[7:3] and uio_in. Each protocol pin P0..P19 can have an
   external driver (None = high impedance) and a pull-up/pull-down. Lines are
   wired-AND of everything driving them (open drain friendly), else the pull.
+  `tie` connects two pins with a wire on the board.
 - `HostLink`: SPI host (mode 0) bit-banging ui[0] SCK, ui[1] CS_n, ui[2] MOSI and
-  reading uo[7] MISO, using the frame format in docs/host-interface.md.
+  reading uo[7] MISO, using the frame format in docs/reference.md.
 - `Chip`: both, plus loading assembled programs onto engines.
 """
 from __future__ import annotations
@@ -29,6 +30,7 @@ class PinBus:
         self.dut = dut
         self.ext: dict[int, int | None] = {}
         self.pull: dict[int, int] = {}
+        self.net: dict[int, tuple[int, ...]] = {}   # pin -> every pin on the same wire
         self.host_bits = 0b010  # SCK=0, CS_n=1, MOSI=0
         self._task = None
 
@@ -39,6 +41,9 @@ class PinBus:
     def set_pull(self, pin: int, value: int) -> None:
         self.pull[pin] = value
 
+    def tie(self, a: int, b: int) -> None:
+        self.net[a] = self.net[b] = (a, b)
+
     def chip_out(self) -> tuple[int, int]:
         """(values, enables) the chip drives on P0..P19 (P8..P14 always enabled)."""
         uo = as_int(self.dut.uo_out)
@@ -48,14 +53,16 @@ class PinBus:
     def level(self, pin: int) -> int:
         vals, en = self.chip_out()
         drivers = []
-        if (en >> pin) & 1:
-            drivers.append((vals >> pin) & 1)
-        e = self.ext.get(pin)
-        if e is not None:
-            drivers.append(e)
+        net = self.net.get(pin, (pin,))
+        for p in net:
+            if (en >> p) & 1:
+                drivers.append((vals >> p) & 1)
+            e = self.ext.get(p)
+            if e is not None:
+                drivers.append(e)
         if drivers:
             return int(all(drivers))
-        return self.pull.get(pin, 0)
+        return max(self.pull.get(p, 0) for p in net)
 
     def update(self) -> None:
         uio = 0

@@ -23,8 +23,10 @@ written from the protocol specifications, not from the RTL.
 | Verilator `-Wall` lint | whole chip, no waivers except deliberate latches and the latches' async reset | `test.sh lint`; LibreLane linter |
 | Yosys `check` | no unintended latches, no multiple drivers (same check LibreLane runs) | LibreLane synthesis |
 | Random differential test | `pe_engine` RTL against `tools/pe_model.py`, compared **every clock**: PC, X, Y, ISR, OSR, shift counts, delay, pins, directions, timeout and sleep state, FIFO levels, event outputs, RX data. Random programs, configurations, pin inputs, events and host FIFO traffic | `test/unit/tb_engine_diff.py` |
-| Chip-level protocol tests (30) | full chip driven only through its pins; host link at slow and fast SCK; UART TX/RX at 115200 and 1 Mbaud, framing error, LUT glitch filter; SPI controller modes 0–3; SPI target; I2C at 100 and 400 kHz with clock stretching, NACK and stuck-bus timeout, with t_LOW/t_HIGH checked against the I2C spec minimums; WS2812 bit timing against the datasheet; quadrature decoding both directions; JTAG IDCODE and BYPASS scans; SWD DPIDR read, power-up request, parity error and line reset; 1-Wire reset/presence (and absence), READ ROM with CRC and a temperature read, with slot timing checked; PS/2 frames with a parity error and a cut-short frame; CAN with ACK, lost arbitration against another node, retry and no ACK; two and three engines at once; sleep until start bit; the board driver `host/protoemu.py` loading and running a program | `test/unit/tb_chip.py` |
-| Bus models | UART receiver and transmitter, SPI device (all 4 modes, checks CS/SCK idle levels), I2C target (address match, ACK/NACK, stretching, timing minimums), JTAG TAP (IEEE 1149.1 state machine), SWD debug port (ADIv5 request/ACK/parity, flags bus contention), DS18B20-like 1-Wire sensor (CRC-8), PS/2 keyboard (open-collector clock, odd parity), CAN bus (wired-AND with other nodes that arbitrate, destuff, check CRC-15 and ACK), written from the protocol specs | `test/models/` |
+| Chip-level protocol tests (36) | full chip driven only through its pins; host link at slow and fast SCK; UART TX/RX at 115200 and 1 Mbaud, framing error, LUT glitch filter; SPI controller modes 0–3; SPI target; I2C at 100 and 400 kHz with clock stretching, NACK and stuck-bus timeout, with t_LOW/t_HIGH checked against the I2C spec minimums; WS2812 bit timing against the datasheet; quadrature decoding both directions; JTAG IDCODE and BYPASS scans; SWD DPIDR read, power-up request, parity error and line reset; 1-Wire reset/presence (and absence), READ ROM with CRC and a temperature read, with slot timing checked; PS/2 frames with a parity error and a cut-short frame; CAN with ACK, lost arbitration against another node, retry and no ACK; an I2C target at 100 and 400 kHz timing (other addresses ignored, repeated START, STOP in mid-byte), and the chip's own I2C controller and target talking to each other; a low-speed USB keyboard enumerated and polled, with NAK, STALL, a lost ACK, a damaged packet and no device, at three device clock speeds; two and three engines at once; sleep until start bit; the board driver `host/protoemu.py` loading and running a program | `test/unit/tb_chip.py` |
+| Bus models | UART receiver and transmitter, SPI device (all 4 modes, checks CS/SCK idle levels), I2C target (address match, ACK/NACK, stretching, timing minimums), JTAG TAP (IEEE 1149.1 state machine), SWD debug port (ADIv5 request/ACK/parity, flags bus contention), DS18B20-like 1-Wire sensor (CRC-8), PS/2 keyboard (open-collector clock, odd parity), CAN bus (wired-AND with other nodes that arbitrate, destuff, check CRC-15 and ACK), I2C controller (checks setup times and that SDA holds still while SCL is high), low-speed USB keyboard (own clock up to 1.5% off, CRC5/CRC16, data toggles, checks bit timing, EOP width and turnaround), written from the protocol specs | `test/models/` |
+| Formal proofs | FIFO data integrity, engine safety for every program, clock gating changes nothing (see below) | `test/formal/` |
+| Playground | the browser's assembler against `tools/pasm.py` on every program, its engine against `tools/pe_model.py` on random programs every clock, and every demo end to end | `test/unit/test_playground.py` |
 | Top-level tests | host link, UART TX, SPI controller and UART RX, on RTL and on the gate-level netlist (three engines) | `test/test.py` |
 | Gate-level simulation | synthesised IHP netlists of both the gated and ungated designs run the power scenarios, which check their own UART data | `test/power/` |
 
@@ -35,7 +37,7 @@ written from the protocol specifications, not from the RTL.
   on every clock. The same count (seeds 101–106) also passed on the first
   clock-gated version. The engine module did not change when the chip went
   from two engines to three.
-* Full chip suite (30 tests) and top-level tests (4) pass on the final RTL.
+* Full chip suite (36 tests) and top-level tests (4) pass on the final RTL.
   The bench runs at 50 MHz; UART RX, 1-Wire and PS/2 are also run with their
   33.3 MHz dividers and CAN with its 30 MHz divider. JTAG, SWD and CAN are also
   run with transfers that exactly fill 32-bit FIFO words.
@@ -91,6 +93,39 @@ no presence pulse; a PS/2 receiver without its
 in-frame timeout never resynchronises after a cut-short frame; and a CAN
 program whose comparison LUT is stuck at 0 never notices lost arbitration.
 
+The I2C target was run with its address check removed, without giving up on
+START/STOP, without data setup time and without holding SCL; the USB host with an
+ACK never sent, always sent and sent late, with a short end of packet, and without
+clock recovery. All nine were caught.
+
+## Formal proofs
+
+`test/formal/run.sh` proves four things with Yosys' SAT solver, in about 12 seconds.
+They hold for every state and input, not for a sample:
+
+1. **FIFO** (`fifo_props.v`): every word accepted comes out exactly once, in order and
+   unchanged, for any pattern of pushes, pops and clears.
+2. **Engine** (`engine_props.v`): with an arbitrary program, configuration, pins and
+   host traffic, an engine never pushes into a full FIFO or pops an empty one; a
+   stalled instruction changes no register; pins change only when an instruction
+   executes or the host writes them; a sleeping engine wakes on the very clock its
+   condition becomes true.
+3. **Clock gating** (`gates.py`): for all 1,256 flip-flops behind the chip's 17 energy
+   gates, whenever the gate is closed the flip-flop's next value equals its present
+   one. Removing the gates would change nothing, so they save power and cost no
+   behaviour.
+4. **The lemma behind 3** (`icg_lemma.v`): a flip-flop behind the latch-and-AND clock
+   gate behaves as one with an enable.
+
+`test/formal/mutants.sh` plants eight bugs, one at a time, in copies of the RTL (such
+as a FIFO that overflows, or a clock gate that forgets about restart) and requires
+the right proof to reject each. All eight are rejected.
+
+The proofs use the behavioural models of the clock gate and of the latch memories,
+as the simulations do, and they assume reset is released synchronously. They say
+nothing about whether an instruction does what the reference says: that is what the
+model comparison and the protocol tests are for.
+
 ## Clock gating and latches: why they are safe here
 
 * Each clock gate is the library's integrated clock-gating cell
@@ -109,7 +144,10 @@ program whose comparison LUT is stuck at 0 never notices lost arbitration.
 
 ## Not done
 
-* No formal proofs. The differential test is random, not exhaustive.
+* The proofs cover the properties listed above, not the whole instruction set. The
+  comparison with the model is random, not exhaustive.
+* No protocol has been run on real hardware. USB in particular is tested against a
+  model, not against a real keyboard, and the pads are not certified USB drivers.
 * The Python model and the RTL were written by the same author. The bus
   models check behaviour at the pins independently, but a shared
   misunderstanding of the engine's own ISA would not be caught.

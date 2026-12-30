@@ -12,6 +12,7 @@ import drivers as drv
 import pe_isa as isa
 from models.chip import Chip
 from models.can_bus import CanBus, CanNode
+from models.i2c_controller import I2cController
 from models.i2c_target import I2cTarget
 from models.jtag_tap import JtagTap
 from models.onewire_device import OneWireDevice
@@ -19,6 +20,7 @@ from models.ps2_device import Ps2Device
 from models.swd_target import SwdTarget
 from models.spi_device import SpiDevice
 from models.uart_model import uart_receive, uart_send
+from models.usb_keyboard import DEVICE_DESC, UsbKeyboard
 from pasm import assemble_file
 
 PROG = Path(__file__).resolve().parents[2] / "programs"
@@ -298,6 +300,136 @@ async def i2c_nack_and_stuck_bus_timeout(dut):
     await ClockCycles(dut.clk, 30_000)
     assert (await c.status(1)) & (1 << 20), "stuck SCL must set the sticky timeout bit"
     c.bus.drive(1, None)
+
+
+# --------------------------------------------------------------- I2C target
+class I2cRegisterFile:
+    """Host firmware for i2c_target: a 256-byte register file (first byte written = pointer).
+    Answers every event the engine pushes with exactly one command word."""
+
+    def __init__(self, c: Chip, e: int):
+        self.c, self.e = c, e
+        self.mem, self.ptr = [0] * 256, 0
+        self.events: list[tuple[str, int, bool]] = []
+
+    async def run(self):
+        mode, first = "", False
+        while True:
+            kind, v, ack = drv.i2ct_event(await self.c.pop(self.e, timeout_clks=1 << 40))
+            self.events.append((kind, v, ack))
+            if kind == "write":
+                mode, first, reply = "write", True, drv.i2ct_receive()
+            elif kind == "read":
+                mode, reply = "read", self._next()
+            elif mode == "write":
+                if first:
+                    self.ptr, first = v, False
+                else:
+                    self.mem[self.ptr] = v
+                    self.ptr = (self.ptr + 1) & 0xFF
+                reply = drv.i2ct_receive()
+            else:
+                reply = self._next() if ack else drv.i2ct_receive(False)
+            await self.c.push(self.e, reply)
+
+    def _next(self) -> int:
+        b = self.mem[self.ptr]
+        self.ptr = (self.ptr + 1) & 0xFF
+        return drv.i2ct_send(b)
+
+
+async def i2c_target_up(dut, c: Chip, e: int, addr: int) -> I2cRegisterFile:
+    c.bus.set_pull(2, 1)
+    c.bus.set_pull(3, 1)
+    await c.load(e, prog("i2c_target"))
+    await c.start([e])
+    await c.ewrite(e, isa.E_Y, drv.i2ct_address(addr))
+    return I2cRegisterFile(c, e)
+
+
+async def i2c_target_case(dut, t_low: int, t_high: int, t_su_dat: int):
+    c = await chip_up(dut)
+    regs = await i2c_target_up(dut, c, 0, 0x42)
+    cocotb.start_soon(regs.run())
+    m = I2cController(dut.clk, c.bus.level, c.bus.drive, sda=2, scl=3, t_low=t_low, t_high=t_high, t_su_dat=t_su_dat)
+    cocotb.start_soon(m.watch())
+    # someone else's address, one bit away from ours, both directions: no ACK, no event
+    for other in (0x43 << 1, 0x02 << 1 | 1, 0x62 << 1):
+        await m.start()
+        assert not await m.write(other), f"answered to address {other >> 1:#x}"
+        await m.stop()
+    assert regs.events == []
+    # write four bytes at 0x10
+    await m.start()
+    for b in (0x84, 0x10, 0xDE, 0x00, 0xFF, 0xA5):
+        assert await m.write(b), f"byte {b:#x} not acked"
+    await m.stop()
+    # set the pointer, repeated START, read them back (NACK the last)
+    await m.start()
+    assert await m.write(0x84) and await m.write(0x10)
+    await m.start()
+    assert await m.write(0x85)
+    got = [await m.read(ack=i < 3) for i in range(4)]
+    await m.stop()
+    assert got == [0xDE, 0x00, 0xFF, 0xA5], [hex(b) for b in got]
+    assert regs.mem[0x10:0x14] == got
+    # a STOP and a repeated START in the middle of a byte must not confuse the next transfer
+    await m.start()
+    assert await m.write(0x84)
+    for b in (1, 0, 1):
+        await m.bit(b)
+    await m.stop()
+    await m.start()
+    for b in (1, 0, 0):                      # half of our address, then START again
+        await m.bit(b)
+    await m.start()
+    assert await m.write(0x84) and await m.write(0x11)
+    await m.start()
+    assert await m.write(0x85)
+    assert await m.read(ack=False) == 0x00
+    await m.stop()
+    assert m.errors == [], m.errors[:5]
+    assert m.stretched > 0, "the host is slower than the bus, so SCL must have been stretched"
+
+
+@cocotb.test()
+async def i2c_target_100khz(dut):
+    await i2c_target_case(dut, t_low=235, t_high=200, t_su_dat=13)      # 4.7 us, 4.0 us, 250 ns
+
+
+@cocotb.test()
+async def i2c_target_400khz_at_33mhz_cycles(dut):
+    # the 400 kHz minimums counted in 30 ns clocks: 1.3 us, 0.6 us, 100 ns
+    await i2c_target_case(dut, t_low=44, t_high=20, t_su_dat=4)
+
+
+@cocotb.test()
+async def i2c_chip_talks_to_itself(dut):
+    """Engine 1 is the controller, engine 2 the target, on one bus wired outside the chip."""
+    c = await chip_up(dut)
+    c.bus.tie(0, 2)
+    c.bus.tie(1, 3)
+    regs = await i2c_target_up(dut, c, 2, 0x50)
+    await c.load(1, prog("i2c_ctrl", CLKDIV=6, D=10))
+    await c.ewrite(1, isa.E_TIMEOUT, 60_000)     # the target stretches while the host answers it
+    await c.start([1])
+
+    async def serve(n: int):
+        """Answer `n` target events, interleaved with the controller's words (one host link)."""
+        for _ in range(n):
+            kind, v, ack = drv.i2ct_event(await c.pop(2))
+            regs.events.append((kind, v, ack))
+            await c.push(2, drv.i2ct_send(0xC3) if kind == "read" else drv.i2ct_receive(ack))
+
+    for w in (drv.I2C_START, drv.i2c_write(0xA0), drv.i2c_write(0x5A)):
+        await c.push(1, w)
+    await serve(2)
+    for w in (drv.I2C_START, drv.i2c_write(0xA1), drv.i2c_read(False), drv.I2C_STOP):
+        await c.push(1, w)
+    await serve(2)
+    r = [drv.i2c_result(await c.pop(1)) for _ in range(4)]
+    assert r == [(0xA0, True), (0x5A, True), (0xA1, True), (0xC3, False)], r
+    assert regs.events == [("write", 0x50, True), ("byte", 0x5A, True), ("read", 0x50, True), ("byte", 0xC3, False)]
 
 
 # -------------------------------------------------------------------- WS2812
@@ -787,6 +919,117 @@ async def can_500k_from_a_30mhz_clock(dut):
     """The same with the dividers for a 30 MHz chip clock: CLKDIV 6, 60 clocks per bit.
     (33.3 MHz has no whole divider for the standard CAN rates.)"""
     await can_case(dut, 6, 60)
+
+
+# --------------------------------------------------------- low-speed USB host
+class UsbHost:
+    """What the host processor does with usb_ls_host: control transfers and polling."""
+
+    def __init__(self, c: Chip, e: int):
+        self.c, self.e, self.addr = c, e, 0
+
+    async def bus_reset(self, clks: int):
+        """SE0: pause the engine (a running one would overwrite POE), then drive both lines low."""
+        run = self.c.run_mask
+        await self.c.stop([self.e])
+        lut3 = await self.c.eread(self.e, isa.E_LUT + 3)
+        await self.c.ewrite(self.e, isa.E_LUT + 3, 0)
+        await self.c.ewrite(self.e, isa.E_POE, 0xC0)
+        await ClockCycles(self.c.dut.clk, clks)
+        await self.c.ewrite(self.e, isa.E_POE, 0)
+        await self.c.ewrite(self.e, isa.E_LUT + 3, lut3)
+        self.c.run_mask = run
+        await self.c.host.write(isa.G_CTRL, run)      # go on where it was: no restart pulse
+
+    async def transact(self, words: list[int]) -> tuple[int | None, bytes, bool]:
+        """Queue one transaction and return the reply once the engine is idle again."""
+        for w in words:                          # back to back: no polling needed (see the program)
+            await self.c.ewrite(self.e, isa.E_TXFIFO, w)
+        got = []
+        for _ in range(200):
+            st = await self.c.status(self.e)
+            if not st & (1 << 12):
+                got.append(await self.c.eread(self.e, isa.E_RXFIFO))
+            elif st & (1 << 17) and st >> 24 == 0 and st & (1 << 4):
+                return drv.usb_reply(got)
+        raise AssertionError("the engine never became idle")
+
+    async def setup(self, request: bytes) -> int | None:
+        return (await self.transact(drv.usb_out_words(self.addr, 0, request, drv.USB_DATA0, setup=True)))[0]
+
+    async def control_in(self, request: bytes) -> bytes:
+        assert await self.setup(request) == drv.USB_ACK
+        want, data, pid = request[6], b"", drv.USB_DATA1
+        while len(data) < want:
+            got, d, good = await self.transact(drv.usb_in_words(self.addr, 0))
+            assert got == pid and good, (got, d, good)
+            data += d
+            pid ^= drv.USB_DATA0 ^ drv.USB_DATA1
+            if len(d) < 8:
+                break
+        assert (await self.transact(drv.usb_out_words(self.addr, 0, b"", drv.USB_DATA1)))[0] == drv.USB_ACK
+        return data
+
+    async def control_none(self, request: bytes) -> None:
+        assert await self.setup(request) == drv.USB_ACK
+        assert await self.transact(drv.usb_in_words(self.addr, 0)) == (drv.USB_DATA1, b"", True)
+
+
+async def usb_case(dut, ppm: float):
+    c = await chip_up(dut)
+    c.bus.set_pull(7, 1)                          # the keyboard's pull-up on D- (D+ is pulled down)
+    kb = UsbKeyboard(dut.clk, c.bus.level, c.bus.drive, dp=6, dm=7, ppm=ppm)
+    cocotb.start_soon(kb.run())
+    await c.load(0, prog("usb_ls_host"))
+    await c.start([0])
+    h = UsbHost(c, 0)
+    await h.bus_reset(400)
+    assert kb.log == ["RESET"], kb.log
+    # nobody at address 9: no reply, and the queued ACK must not be sent
+    h.addr = 9
+    assert await h.transact(drv.usb_in_words(9, 0)) == (None, b"", False)
+    h.addr = 0
+    # enumeration, as an operating system does it
+    get_desc = bytes([0x80, 6, 0, 1, 0, 0])
+    assert await h.control_in(get_desc + bytes([8, 0])) == DEVICE_DESC[:8]
+    await h.control_none(bytes([0x00, 5, 0x55, 0, 0, 0, 0, 0]))
+    h.addr = 0x55
+    assert await h.control_in(get_desc + bytes([18, 0])) == DEVICE_DESC
+    assert await h.setup(bytes([0x80, 6, 0, 0x22, 0, 0, 8, 0])) == drv.USB_STALL
+    await h.control_none(bytes([0x00, 9, 1, 0, 0, 0, 0, 0]))
+    assert kb.config == 1
+    await c.ewrite(0, isa.E_TXFIFO, drv.USB_KEEPALIVE_WORD)
+    # poll the keyboard: nothing (NAK, and no ACK from us), then reports, one ACK lost on the way.
+    # The all-ones and all-zeros reports need the most and the fewest stuffed bits.
+    assert await h.transact(drv.usb_in_words(0x55, 1)) == (drv.USB_NAK, b"", True)
+    reports = [bytes([2, 0, 4, 0, 0, 0, 0, 0]), b"\xff" * 8, bytes(8)]
+    kb.reports = list(reports)
+    assert await h.transact(drv.usb_in_words(0x55, 1)) == (drv.USB_DATA0, reports[0], True)
+    kb.drop_next_ack = True
+    assert await h.transact(drv.usb_in_words(0x55, 1)) == (drv.USB_DATA1, reports[1], True)
+    assert await h.transact(drv.usb_in_words(0x55, 1)) == (drv.USB_DATA1, reports[1], True), "resent: same toggle"
+    assert await h.transact(drv.usb_in_words(0x55, 1)) == (drv.USB_DATA0, reports[2], True)
+    assert kb.reports == []
+    # a damaged packet is reported as bad
+    kb.reports, kb.corrupt_next = [reports[0]], True
+    pid, _, good = await h.transact(drv.usb_in_words(0x55, 1))
+    assert pid == drv.USB_DATA1 and not good
+    assert kb.errors == [], kb.errors[:5]
+
+
+@cocotb.test()
+async def usb_keyboard_enumerates(dut):
+    await usb_case(dut, 0)
+
+
+@cocotb.test()
+async def usb_keyboard_with_a_fast_clock(dut):
+    await usb_case(dut, -15000)                   # 1.5 %, the most the specification allows
+
+
+@cocotb.test()
+async def usb_keyboard_with_a_slow_clock(dut):
+    await usb_case(dut, 15000)
 
 
 # ------------------------------------------------------- all three engines
