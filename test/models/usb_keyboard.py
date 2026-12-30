@@ -241,10 +241,10 @@ class UsbKeyboard:
                 token = None
                 await self._handshake(ACK if ok else STALL)
             elif pid == ACK:
-                gap = (start - self.eop_end) / self.nominal
                 if self.waiting is None:
                     self.errors.append("ACK without data to acknowledge")
                     continue
+                gap = (start - self.eop_end) / self.nominal
                 if gap > 7.5:
                     self.errors.append(f"host ACK came {gap:.1f} bit times after our EOP")
                     continue

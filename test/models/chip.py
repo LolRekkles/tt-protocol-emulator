@@ -5,7 +5,7 @@
   wired-AND of everything driving them (open drain friendly), else the pull.
   `tie` connects two pins with a wire on the board.
 - `HostLink`: SPI host (mode 0) bit-banging ui[0] SCK, ui[1] CS_n, ui[2] MOSI and
-  reading uo[7] MISO, using the frame format in docs/host-interface.md.
+  reading uo[7] MISO, using the frame format in docs/reference.md.
 - `Chip`: both, plus loading assembled programs onto engines.
 """
 from __future__ import annotations

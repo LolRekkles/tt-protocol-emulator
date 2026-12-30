@@ -11,7 +11,8 @@
 ;   reply  bits << 23                  the next 9 bits to put on SDA, *inverted*
 ;                                      (1 = pull low): i2ct_send / i2ct_receive
 ; A STOP or repeated START ends the byte in progress without an event.
-; The address is in Y (drivers.i2ct_address), written after the engine starts.
+; The address is in Y (drivers.i2ct_address), written once the engine has started and
+; gone to sleep (a few clocks: any write over the host link comes later than that).
 ;
 ; The LUTs watch the bus, so START and STOP are seen at any point in a byte:
 ;   l0, l1  SDA one and two clocks ago
