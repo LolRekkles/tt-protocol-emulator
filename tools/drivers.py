@@ -39,6 +39,33 @@ def i2c_result(word: int) -> tuple[int, bool]:
     return (word >> 1) & 0xFF, (word & 1) == 0
 
 
+# ---- i2c_target: the engine pushes one word per event and takes one word in reply
+def i2ct_address(addr7: int) -> int:
+    """Value for the engine's Y register: the 7-bit address to answer to.
+    Write it after starting the engine (a restart clears Y)."""
+    assert 0 <= addr7 < 128
+    return addr7 << 25 | 1 << 1
+
+
+def i2ct_event(word: int) -> tuple[str, int, bool]:
+    """("read" | "write", address, True) when the controller has addressed us, or
+    ("byte", value on SDA, acked?) after each byte."""
+    if word & 0x200:
+        return ("read" if word & 1 else "write"), (word >> 1) & 0x7F, True
+    return "byte", (word >> 1) & 0xFF, (word & 1) == 0
+
+
+def i2ct_receive(ack: bool = True) -> int:
+    """Reply: take the next byte from the controller, then ACK or NACK it.
+    (With ack=False this is also the reply when nothing more is expected.)"""
+    return (1 if ack else 0) << 23
+
+
+def i2ct_send(byte: int) -> int:
+    """Reply: send `byte` to the controller. Bits are inverted (1 = pull low)."""
+    return ((~byte & 0xFF) << 1) << 23
+
+
 # ---- ws2812
 def ws2812_word(r: int, g: int, b: int) -> int:
     return (g & 0xFF) << 24 | (r & 0xFF) << 16 | (b & 0xFF) << 8

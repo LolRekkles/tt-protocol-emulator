@@ -12,6 +12,7 @@ import drivers as drv
 import pe_isa as isa
 from models.chip import Chip
 from models.can_bus import CanBus, CanNode
+from models.i2c_controller import I2cController
 from models.i2c_target import I2cTarget
 from models.jtag_tap import JtagTap
 from models.onewire_device import OneWireDevice
@@ -298,6 +299,136 @@ async def i2c_nack_and_stuck_bus_timeout(dut):
     await ClockCycles(dut.clk, 30_000)
     assert (await c.status(1)) & (1 << 20), "stuck SCL must set the sticky timeout bit"
     c.bus.drive(1, None)
+
+
+# --------------------------------------------------------------- I2C target
+class I2cRegisterFile:
+    """Host firmware for i2c_target: a 256-byte register file (first byte written = pointer).
+    Answers every event the engine pushes with exactly one command word."""
+
+    def __init__(self, c: Chip, e: int):
+        self.c, self.e = c, e
+        self.mem, self.ptr = [0] * 256, 0
+        self.events: list[tuple[str, int, bool]] = []
+
+    async def run(self):
+        mode, first = "", False
+        while True:
+            kind, v, ack = drv.i2ct_event(await self.c.pop(self.e, timeout_clks=1 << 40))
+            self.events.append((kind, v, ack))
+            if kind == "write":
+                mode, first, reply = "write", True, drv.i2ct_receive()
+            elif kind == "read":
+                mode, reply = "read", self._next()
+            elif mode == "write":
+                if first:
+                    self.ptr, first = v, False
+                else:
+                    self.mem[self.ptr] = v
+                    self.ptr = (self.ptr + 1) & 0xFF
+                reply = drv.i2ct_receive()
+            else:
+                reply = self._next() if ack else drv.i2ct_receive(False)
+            await self.c.push(self.e, reply)
+
+    def _next(self) -> int:
+        b = self.mem[self.ptr]
+        self.ptr = (self.ptr + 1) & 0xFF
+        return drv.i2ct_send(b)
+
+
+async def i2c_target_up(dut, c: Chip, e: int, addr: int) -> I2cRegisterFile:
+    c.bus.set_pull(2, 1)
+    c.bus.set_pull(3, 1)
+    await c.load(e, prog("i2c_target"))
+    await c.start([e])
+    await c.ewrite(e, isa.E_Y, drv.i2ct_address(addr))
+    return I2cRegisterFile(c, e)
+
+
+async def i2c_target_case(dut, t_low: int, t_high: int, t_su_dat: int):
+    c = await chip_up(dut)
+    regs = await i2c_target_up(dut, c, 0, 0x42)
+    cocotb.start_soon(regs.run())
+    m = I2cController(dut.clk, c.bus.level, c.bus.drive, sda=2, scl=3, t_low=t_low, t_high=t_high, t_su_dat=t_su_dat)
+    cocotb.start_soon(m.watch())
+    # someone else's address, one bit away from ours, both directions: no ACK, no event
+    for other in (0x43 << 1, 0x02 << 1 | 1, 0x62 << 1):
+        await m.start()
+        assert not await m.write(other), f"answered to address {other >> 1:#x}"
+        await m.stop()
+    assert regs.events == []
+    # write four bytes at 0x10
+    await m.start()
+    for b in (0x84, 0x10, 0xDE, 0x00, 0xFF, 0xA5):
+        assert await m.write(b), f"byte {b:#x} not acked"
+    await m.stop()
+    # set the pointer, repeated START, read them back (NACK the last)
+    await m.start()
+    assert await m.write(0x84) and await m.write(0x10)
+    await m.start()
+    assert await m.write(0x85)
+    got = [await m.read(ack=i < 3) for i in range(4)]
+    await m.stop()
+    assert got == [0xDE, 0x00, 0xFF, 0xA5], [hex(b) for b in got]
+    assert regs.mem[0x10:0x14] == got
+    # a STOP and a repeated START in the middle of a byte must not confuse the next transfer
+    await m.start()
+    assert await m.write(0x84)
+    for b in (1, 0, 1):
+        await m.bit(b)
+    await m.stop()
+    await m.start()
+    for b in (1, 0, 0):                      # half of our address, then START again
+        await m.bit(b)
+    await m.start()
+    assert await m.write(0x84) and await m.write(0x11)
+    await m.start()
+    assert await m.write(0x85)
+    assert await m.read(ack=False) == 0x00
+    await m.stop()
+    assert m.errors == [], m.errors[:5]
+    assert m.stretched > 0, "the host is slower than the bus, so SCL must have been stretched"
+
+
+@cocotb.test()
+async def i2c_target_100khz(dut):
+    await i2c_target_case(dut, t_low=235, t_high=200, t_su_dat=13)      # 4.7 us, 4.0 us, 250 ns
+
+
+@cocotb.test()
+async def i2c_target_400khz_at_33mhz_cycles(dut):
+    # the 400 kHz minimums counted in 30 ns clocks: 1.3 us, 0.6 us, 100 ns
+    await i2c_target_case(dut, t_low=44, t_high=20, t_su_dat=4)
+
+
+@cocotb.test()
+async def i2c_chip_talks_to_itself(dut):
+    """Engine 1 is the controller, engine 2 the target, on one bus wired outside the chip."""
+    c = await chip_up(dut)
+    c.bus.tie(0, 2)
+    c.bus.tie(1, 3)
+    regs = await i2c_target_up(dut, c, 2, 0x50)
+    await c.load(1, prog("i2c_ctrl", CLKDIV=6, D=10))
+    await c.ewrite(1, isa.E_TIMEOUT, 60_000)     # the target stretches while the host answers it
+    await c.start([1])
+
+    async def serve(n: int):
+        """Answer `n` target events, interleaved with the controller's words (one host link)."""
+        for _ in range(n):
+            kind, v, ack = drv.i2ct_event(await c.pop(2))
+            regs.events.append((kind, v, ack))
+            await c.push(2, drv.i2ct_send(0xC3) if kind == "read" else drv.i2ct_receive(ack))
+
+    for w in (drv.I2C_START, drv.i2c_write(0xA0), drv.i2c_write(0x5A)):
+        await c.push(1, w)
+    await serve(2)
+    for w in (drv.I2C_START, drv.i2c_write(0xA1), drv.i2c_read(False), drv.I2C_STOP):
+        await c.push(1, w)
+    await serve(2)
+    r = [drv.i2c_result(await c.pop(1)) for _ in range(4)]
+    assert r == [(0xA0, True), (0x5A, True), (0xA1, True), (0xC3, False)], r
+    assert regs.events == [("write", 0x50, True), ("byte", 0x5A, True), ("read", 0x50, True), ("byte", 0xC3, False)]
 
 
 # -------------------------------------------------------------------- WS2812
