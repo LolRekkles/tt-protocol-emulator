@@ -1,7 +1,7 @@
 # Protocol Emulator: programmer's reference
 
-The chip has two independent programmable I/O engines (the RTL is
-parameterised up to four; three or more do not route in 8x4 tiles). Each engine runs a
+The chip has three independent programmable I/O engines (the RTL is
+parameterised from one to four engines). Each engine runs a
 small program (up to 32 16-bit instructions) that drives and samples pins with
 clock-cycle timing, so serial protocols are firmware instead of fixed logic.
 A host (microcontroller or PC adapter) loads programs and moves data over a
@@ -44,7 +44,19 @@ The layout is timed at 30 ns (33.3 MHz), the clock guaranteed in every corner
 including slow (1.08 V, 125 °C). Laid out at 25 ns, the official build reached
 37.3 MHz at the slow corner and 59 MHz at the typical corner (1.2 V, 25 °C), so
 the extra period is margin for layout variation. The example programs' CLKDIV values
-are for 50 MHz; pass `-D CLKDIV=...` to `pasm.py` for other clocks.
+are for 50 MHz; pass `-D CLKDIV=...` to `pasm.py` for other clocks. At 33.3 MHz:
+
+| Program | Defines at 33.3 MHz | Result |
+|---|---|---|
+| `uart_tx` | `CLKDIV=145` | 114943 baud (-0.2% from 115200) |
+| `uart_rx`, `uart_rx_filtered` | `CLKDIV=36` | 115741 baud (+0.5%) |
+| `i2c_ctrl`, 100 kHz | `CLKDIV=17 D=9` | 98 kHz |
+| `i2c_ctrl`, 400 kHz | `CLKDIV=4 D=10` | 397 kHz |
+| `ws2812` | `CLKDIV=4` | 1.2 us per bit, as at 50 MHz |
+| `onewire` | `CLKDIV=34` | 1.02 us ticks. 33 is too fast: the reset pulse would be 477 us, under the 480 us minimum |
+| `ps2_rx` | `CLKDIV=167` | 5 us ticks |
+| `spi_ctrl`, `jtag`, `swd` | same dividers as at 50 MHz | clock = f_clk / (4 x CLKDIV): a third slower than at 50 MHz |
+| `can` | none | no whole divider gives a standard CAN rate at 33.3 MHz. Run the chip at 30 MHz: `CLKDIV=6` is 500 kbit/s, 12 is 250, 24 is 125 |
 
 ## Host link (SPI mode 0, MSB first, SCK ≤ clk/8)
 
@@ -158,3 +170,8 @@ engine (pin mask last, so the engine never drives pins with half a config).
 | `ws2812.pasm` | DIN P12 | WS2812 / NeoPixel LED strip |
 | `quadrature.pasm` | A P17, B P18 | quadrature decoder (LUT state machine), count in X |
 | `spi_target.pasm` | SCK P17, CS P18, MOSI P19, MISO P13 | SPI target (peripheral) |
+| `jtag.pasm` | TCK P12, TMS P13, TDI P14, TDO P15 | JTAG (IEEE 1149.1) scan of any length: host sends TMS/TDI pairs, gets TDO back |
+| `swd.pasm` | SWDIO P2, SWCLK P3 | Arm SWD: driven and read phases with turnaround; host builds requests and checks ACK/parity |
+| `onewire.pasm` | DQ P4 (pull-up) | 1-Wire: reset/presence and byte read/write slots at standard speed |
+| `ps2_rx.pasm` | CLK P5, DATA P6 (pull-ups) | PS/2 keyboard/mouse receiver, sleeps while idle, drops a cut-short frame on timeout |
+| `can.pasm` | TXD P10, RXD P17 (transceiver) | CAN 2.0A transmitter with bitwise arbitration: stops on lost arbitration or bit error, reads back the ACK |

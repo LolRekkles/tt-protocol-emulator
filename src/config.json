@@ -13,13 +13,17 @@
 
   "//": "PL_TARGET_DENSITY_PCT - You can increase this if Global Placement fails with error GPL-0302.",
   "//": "Users have reported that values up to 80 worked well for them.",
-  "//": "45: spread the ~38%-utilisation design evenly; only Metal2-Metal4 are available for routing.",
-  "PL_TARGET_DENSITY_PCT": 45,
+  "//": "60: with three engines, builds at 45 missed hold after routing; only Metal2-Metal4 are available for routing.",
+  "PL_TARGET_DENSITY_PCT": 60,
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
   "//": "30 ns (33.3 MHz). At 25 ns the GitHub build (newer IHP PDK, 4 threads) reached only 37.3 MHz at the slow corner (1.08 V, 125 C).",
   "CLOCK_PERIOD": 30,
+  "//": "Three engines need timing-driven placement and timing repair after global routing to meet 30 ns.",
+  "PL_TIMING_DRIVEN": 1,
+  "RUN_POST_GRT_DESIGN_REPAIR": 1,
+  "RUN_POST_GRT_RESIZER_TIMING": 1,
 
   "//": "SYNTH_STRATEGY - area-driven mapping. The default DELAY 4 strategy buffers the high-fanout",
   "//": "memory nets (write data, reset, PC mux select) with thousands of buffers and even I/O pad cells;",
@@ -32,8 +36,9 @@
   "SIGNOFF_SDC_FILE": "dir::protoemu.sdc",
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
-  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
-  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
+  "//": "0.3/0.4: with 0.1/0.05 three engines met hold by only 0.0001 ns (fast corner); now 0.37 ns.",
+  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.3,
+  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.4,
 
   "//": "RUN_LINTER, LINTER_INCLUDE_PDK_MODELS - Disabling the linter is not recommended!",
   "RUN_LINTER": 1,

@@ -1,13 +1,13 @@
 ![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/fpga/badge.svg)
 
-# Protocol Emulator: two clock-gated programmable I/O engines
+# Protocol Emulator: three clock-gated programmable I/O engines
 
 A Tiny Tapeout chip (IHP 130 nm, 8x4 tiles) for the Jane Street protocol
-emulator ASIC competition. Two independent engines each run a small program
+emulator ASIC competition. Three independent engines each run a small program
 that drives and samples pins with clock-cycle timing, so UART, SPI (controller
 and target, modes 0–3), I2C (100/400 kHz, clock stretching, bus timeout),
-WS2812 LEDs and quadrature decoders are firmware, loaded at run time over a
-4-wire SPI host link.
+JTAG, Arm SWD, 1-Wire, PS/2, CAN with bitwise arbitration, WS2812 LEDs and
+quadrature decoders are firmware, loaded at run time over a 4-wire SPI host link.
 
 The design is optimised for **energy and area**:
 
@@ -21,7 +21,7 @@ The design is optimised for **energy and area**:
 
 Measured A/B against the same design without these (gate-level simulation of
 the synthesised IHP netlists, OpenSTA power from the simulation activity):
-**96% less power in every scenario (about 0.30–0.36 mW vs 8.5 mW at 50 MHz), about 31 nJ instead of 0.73 µJ per UART byte, and 20% less area.** Details in [docs/energy.md](docs/energy.md).
+**96% less power in every scenario (about 0.30–0.36 mW vs 8.5 mW at 50 MHz), about 31 nJ instead of 0.73 µJ per UART byte, and 20% less area.** Details in [docs/energy.md](docs/energy.md). (Measured with two engines, before the third was added; the third engine is gated the same way.)
 
 ## Documents
 
@@ -42,7 +42,7 @@ the synthesised IHP netlists, OpenSTA power from the simulation activity):
 | `programs/` | example programs |
 | `test/test.py` | top-level tests (RTL and gate level, run by CI) |
 | `test/unit/` | full chip suite, random differential test, unit tests (`pytest test/unit`) |
-| `test/models/` | bus models written from the protocol specs (UART, SPI, I2C) |
+| `test/models/` | bus and device models written from the protocol specs (UART, SPI, I2C, JTAG TAP, SWD DP, 1-Wire sensor, PS/2 keyboard, CAN bus) |
 | `test/power/` | A/B energy measurement flow |
 
 ## Running the tests
