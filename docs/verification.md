@@ -28,7 +28,7 @@ written from the protocol specifications, not from the RTL.
 | Formal proofs | FIFO data integrity, engine safety for every program, clock gating changes nothing (see below) | `test/formal/` |
 | Playground | the browser's assembler against `tools/pasm.py` on every program, its engine against `tools/pe_model.py` on random programs every clock, and every demo end to end | `test/unit/test_playground.py` |
 | Top-level tests | host link, UART TX, SPI controller and UART RX, on RTL and on the gate-level netlist (three engines) | `test/test.py` |
-| Gate-level simulation | synthesised IHP netlists of both the gated and ungated designs run the power scenarios, which check their own UART data | `test/power/` |
+| Gate-level simulation | the finished layout's netlist, and synthesised netlists of the gated and ungated designs, run the power scenarios at 33.3 MHz; these check the data sent and received, including I2C, UART and WS2812 at the same time | `test/power/` |
 
 ### How much was run
 
